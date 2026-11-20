@@ -49,3 +49,19 @@ if (typeof document !== 'undefined') document.getElementById('download-report-pd
   finally { this.disabled=false; }
 });
 if (typeof module !== 'undefined') module.exports={buildAttendancePdf};
+
+// Word-compatible .doc export, using the same authorized, filtered report endpoint.
+if(typeof document!=='undefined')document.getElementById('download-report-word')?.addEventListener('click',async function(){
+ const feedback=document.getElementById('pdf-feedback');this.disabled=true;feedback.textContent='Preparing Word report…';
+ try{
+  const response=await fetch(this.dataset.url,{credentials:'same-origin',headers:{Accept:'application/json'}});
+  if(!response.ok || !response.headers.get('content-type')?.includes('application/json'))throw new Error('Report unavailable. Sign in again and retry.');
+  const data=await response.json();if(data.error)throw new Error(data.error);
+  const escape=value=>String(value??'Not yet marked').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const all=data.period==='All';
+  const fields=all?['student_name','reg_no','dept','year','bus_no','attendance_status','evening_status']:['student_name','reg_no','dept','year','bus_no','attendance_status'];
+  const headings=all?['Student name','Register number','Department','Year','Bus','Morning','Evening']:['Student name','Register number','Department','Year','Bus',data.period||'Morning'];
+  const html='<!doctype html><html><head><meta charset="utf-8"><title>Attendance report</title><style>@page{size:landscape}body{font-family:Calibri,sans-serif;font-size:11pt}h1{text-align:center;color:#681172;font-size:18pt}h2{text-align:center;font-size:12pt}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:8px}th{background:#681172;color:white}.signatures{margin-top:50px}.signatures td{border:0;text-align:center}</style></head><body><h1>GRACE COLLEGE OF ENGINEERING</h1><h2>Bus attendance report | '+escape(data.date)+' | '+escape(data.period||'Morning')+'</h2><table><thead><tr>'+headings.map(h=>'<th>'+escape(h)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+fields.map(key=>'<td>'+escape(row[key])+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(data.rows.length?'':'<p>No matching attendance records.</p>')+'<table class="signatures"><tr><td>Bus Incharge</td><td>AO</td><td>Principal</td></tr></table></body></html>';
+  const url=URL.createObjectURL(new Blob(['\ufeff',html],{type:'application/msword;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='attendance-'+data.date+'.doc';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);feedback.textContent='Word report downloaded.';
+ }catch(error){feedback.textContent=error.message||'Word download failed.';}finally{this.disabled=false;}
+});

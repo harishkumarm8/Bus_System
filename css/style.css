@@ -209,3 +209,5 @@ h1,h2,h3{letter-spacing:-.025em}.heading-4{font-weight:700;color:#35123f}.headin
 .notification-close::after{transform:rotate(-45deg)}
 .notification-close:hover{background:#f2eaf6}.notification-close:focus-visible{outline:2px solid #681172;outline-offset:2px}
 @media(max-width:767px){.notification-close{width:44px;height:44px;top:4px;right:4px}}
+.report-downloads{display:flex;gap:12px;align-items:center}.report-downloads .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+@media(max-width:767px){.section-title>.report-downloads{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:100%;flex-basis:100%;gap:12px}.report-downloads .btn{width:100%;min-width:0;min-height:44px;padding:10px 8px;font-size:12px;line-height:16px}}
