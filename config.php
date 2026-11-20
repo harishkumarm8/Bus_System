@@ -122,7 +122,7 @@ const APP_FIELDS = [
  'bus_drop_points'=>['bus_no','position','drop_point'],
  'login_attempts'=>['attempt_key','attempts','window_start']
 ];
-function attendance_period(): string { $value=$_POST['period']??$_GET['period']??'Morning';if($value==='All' && in_array($_GET['action']??'',['reports','history','export','pdf_data'],true) && ($_SERVER['REQUEST_METHOD']??'GET')!=='POST')return 'All';return $value==='Evening'?'Evening':'Morning'; }
+function attendance_period(): string { $report=in_array($_GET['action']??'',['reports','history','export','pdf_data'],true) && ($_SERVER['REQUEST_METHOD']??'GET')!=='POST';$value=$_POST['period']??$_GET['period']??($report?'All':'Morning');if($report && $value==='All')return 'All';return $value==='Evening'?'Evening':'Morning'; }
 function attendance_period_field(bool $all=false): void { echo '<label>Session<select class="form-select" name="period">';foreach($all?['All','Morning','Evening']:['Morning','Evening'] as $value)echo '<option'.(attendance_period()===$value?' selected':'').'>'.$value.'</option>';echo '</select></label>'; }
 function record_key(string $type,array $row): string {
     $fields=['students'=>['student_id'],'attendance'=>['student_id','attendance_date'],'admins'=>['id'],'buses'=>['bus_no'],'faculty_access'=>['faculty_id'],'bus_drop_points'=>['bus_no','position'],'login_attempts'=>['attempt_key']];
