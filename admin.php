@@ -92,7 +92,7 @@ try {
     if(in_array($action,['reports','export','pdf_data'],true))$where.=attendance_period()==='All'?' AND (a.attendance_status IS NOT NULL OR a.evening_status IS NOT NULL)':' AND a.attendance_status IS NOT NULL';
     if($action==='pdf_data') {
         $rows=query($local,"SELECT s.student_id,s.student_name,s.reg_no,s.year,s.dept,s.bus_no,s.drop_point,a.attendance_status,a.staff_user_id,a.attendance_session,a.evening_status,a.evening_staff_user_id FROM attendance a JOIN students s ON s.student_id=a.student_id WHERE a.attendance_date=? AND $where ORDER BY s.student_name,s.student_id",array_merge([$date],$params))->fetchAll();
-        header('Content-Type: application/json; charset=utf-8');echo json_encode(['date'=>$date,'period'=>attendance_period(),'search'=>$search,'rows'=>$rows],JSON_THROW_ON_ERROR);exit;
+        header('Content-Type: application/json; charset=utf-8');echo json_encode(['date'=>$date,'period'=>attendance_period(),'search'=>$search,'rows'=>report_staff_names($rows)],JSON_THROW_ON_ERROR);exit;
     }
     if($action==='export') {
         $rows=query($local,"SELECT a.attendance_date,s.student_id,s.student_name,s.reg_no,s.year,s.dept,s.bus_no,s.drop_point,a.attendance_status,a.staff_user_id,a.attendance_session,a.evening_status,a.evening_staff_user_id FROM attendance a JOIN students s ON s.student_id=a.student_id WHERE a.attendance_date=? AND $where ORDER BY s.student_name",array_merge([$date],$params));

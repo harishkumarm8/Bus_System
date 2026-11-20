@@ -17,7 +17,7 @@ if($action==='pdf_data'){
     try{$p=db();$bus=query($p,'SELECT bus_no FROM faculty_access WHERE faculty_id=?',[$_SESSION['user_id']])->fetchColumn();$date=date_value($_GET['date']??date('Y-m-d'));
         [$where,$params]=staff_report_filter($bus?:null,$date);
         $rows=query($p,"SELECT s.*,a.attendance_status,a.staff_user_id,a.attendance_session,a.evening_status,a.evening_staff_user_id FROM students s JOIN attendance a ON a.student_id=s.student_id WHERE $where ORDER BY s.student_name,s.student_id",$params)->fetchAll();
-        echo json_encode(['date'=>$date,'period'=>attendance_period(),'search'=>implode(' � ',array_filter([$_GET['q']??'',$_GET['dept']??'',$_GET['year']??'',$_GET['status']??''])),'rows'=>$rows],JSON_THROW_ON_ERROR);
+        echo json_encode(['date'=>$date,'period'=>attendance_period(),'search'=>implode(' � ',array_filter([$_GET['q']??'',$_GET['dept']??'',$_GET['year']??'',$_GET['status']??''])),'rows'=>report_staff_names($rows)],JSON_THROW_ON_ERROR);
     }catch(Throwable $ex){http_response_code(400);echo json_encode(['error'=>safe_error($ex)]);}exit;
 }
 $error='';$date=date('Y-m-d');

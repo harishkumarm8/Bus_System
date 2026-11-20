@@ -7,8 +7,10 @@ function buildAttendancePdf(data, Pdf) {
   const present = rows.reduce((n,row)=>n+(row.attendance_status==='Present'?1:0)+(data.period==='All' && row.evening_status==='Present'?1:0),0);
   const absent = rows.reduce((n,row)=>n+(row.attendance_status==='Absent'?1:0)+(data.period==='All' && row.evening_status==='Absent'?1:0),0);
   const combined = data.period === 'All';
-  const fields = ['student_name','reg_no','year','dept','bus_no','drop_point','attendance_status','staff_user_id','attendance_session'];
-  if(combined){fields[5]='attendance_status';fields[6]='evening_status';fields[7]='staff_user_id';fields[8]='evening_staff_user_id';}
+  const fields = ['student_name','reg_no','year','dept','bus_no','drop_point'];
+  const reportRows=rows.map(row=>[...fields.map(key=>String(row[key]??'Unassigned')),
+    combined?(row.attendance_status||'Not yet marked')+' / '+(row.evening_status||'Not yet marked'):(row.attendance_status||'Not yet marked'),
+    combined && row.staff_name!==row.evening_staff_name?(row.staff_name||'Not recorded')+' / '+(row.evening_staff_name||'Not recorded'):(row.staff_name||'Not recorded')]);
   const header = () => {
     doc.setFontSize(16);doc.setTextColor(104,17,114);
     doc.text('GRACE COLLEGE OF ENGINEERING',148.5,15,{align:'center'});
@@ -19,12 +21,12 @@ function buildAttendancePdf(data, Pdf) {
   };
   doc.autoTable({
     startY:40, margin:{top:40,bottom:44,left:14,right:14},
-    head:[combined?['Student name','Register no.','Year','Department','Bus','Morning','Evening','Morning staff','Evening staff']:['Student name','Register no.','Year','Department','Bus','Drop point','Status','Faculty ID','Session']],
-    body:rows.length ? rows.map(row => fields.map(key => String(row[key] ?? (key.includes('status')?'Not yet marked':'Unassigned')))) : [[{content:'No attendance records for the selected filters.',colSpan:9}]],
+    head:[['Student name','Register no.','Year','Department','Bus','Drop point',combined?'Morning / Evening':(data.period||'Morning'),'Staff name']],
+    body:rows.length?reportRows:[[{content:'No attendance records for the selected filters.',colSpan:8}]],
     styles:{fontSize:8,cellPadding:2.5,overflow:'linebreak'},
     headStyles:{fillColor:[104,17,114],textColor:255},
     alternateRowStyles:{fillColor:[248,243,249]},
-    columnStyles:{0:{cellWidth:52},1:{cellWidth:34},2:{cellWidth:14},3:{cellWidth:30},4:{cellWidth:18},5:{cellWidth:42},6:{cellWidth:25},7:{cellWidth:32},8:{cellWidth:22}},
+    columnStyles:{0:{cellWidth:45},1:{cellWidth:31},2:{cellWidth:12},3:{cellWidth:25},4:{cellWidth:12},5:{cellWidth:40},6:{cellWidth:46},7:{cellWidth:58}},
     didDrawPage:header
   });
   const pages=doc.getNumberOfPages();
@@ -34,7 +36,7 @@ function buildAttendancePdf(data, Pdf) {
     doc.text('Page '+page+' of '+pages,283,202,{align:'right'});
   }
   doc.setPage(pages);doc.setFontSize(10);doc.setTextColor(40);doc.setDrawColor(150);
-  ['Bus Incharge','AO','Principal'].forEach((label,index)=>{const x=49+index*99.5;doc.line(x-25,184,x+25,184);doc.text(label,x,191,{align:'center'});});
+  ['Staff Incharge','AO','Principal'].forEach((label,index)=>{const x=49+index*99.5;doc.line(x-25,184,x+25,184);doc.text(label,x,191,{align:'center'});});
   return doc;
 }
 if (typeof document !== 'undefined') document.getElementById('download-report-pdf')?.addEventListener('click', async function () {
