@@ -65,3 +65,9 @@ if(typeof document!=='undefined')document.getElementById('download-report-word')
   const url=URL.createObjectURL(new Blob(['\ufeff',html],{type:'application/msword;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='attendance-'+data.date+'.doc';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);feedback.textContent='Word report downloaded.';
  }catch(error){feedback.textContent=error.message||'Word download failed.';}finally{this.disabled=false;}
 });
+
+if(typeof document!=='undefined')document.querySelectorAll('.download-pdf-bottom').forEach(button=>{
+ button.addEventListener('click',()=>{const primary=document.getElementById('download-report-pdf');if(primary && !primary.disabled)primary.click();});
+ const primary=document.getElementById('download-report-pdf');
+ if(primary)new MutationObserver(()=>{button.disabled=primary.disabled;}).observe(primary,{attributes:true,attributeFilter:['disabled']});
+});
