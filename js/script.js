@@ -153,3 +153,23 @@ if (location.pathname.endsWith('/staff.php')) {
  }
  setTimeout(checkNotifications,1500);setInterval(checkNotifications,60000);
 }
+
+const staffSearch=document.getElementById('staff-assignment-search');
+const staffList=document.getElementById('staff-incharge-list');
+if(staffSearch && staffList){
+ const original=[...staffList.querySelector('select').options].filter(o=>o.value).map(o=>({value:o.value,label:o.text}));
+ function filterStaff(){
+  const term=staffSearch.value.trim().toLocaleLowerCase();
+  const matches=original.filter(o=>o.label.toLocaleLowerCase().includes(term));
+  staffList.querySelectorAll('select').forEach(select=>{
+   const chosen=select.value;
+   const options=matches.slice();const selected=original.find(o=>o.value===chosen);
+   if(selected && !options.some(o=>o.value===chosen))options.unshift(selected);
+   select.replaceChildren(new Option(matches.length?'Select faculty':'No matching staff',''),...options.map(o=>new Option(o.label,o.value)));
+   select.value=chosen;
+  });
+  document.getElementById('staff-search-feedback').textContent=term?matches.length+' matching staff':'';
+ }
+ staffSearch.addEventListener('input',filterStaff);
+ new MutationObserver(filterStaff).observe(staffList,{childList:true});
+}
