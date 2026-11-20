@@ -165,7 +165,7 @@ function render_faculty_management(PDO $local): void {
     $settings=[];foreach(query($local,'SELECT * FROM faculty_access')->fetchAll() as $setting) $settings[$setting['faculty_id']]=$setting;
     $buses=bus_options($local);
     
-    ?><section class="panel"><h2 class="heading-5">Faculty directory</h2><p class="caption-2">Manage access to this application and record faculty bus assignments. ERP records are unchanged. Bus assignments are informational; enabled faculty can mark attendance for all active students.</p>
+    ?><section class="panel"><h2 class="heading-5">Faculty directory</h2>
     <form class="toolbar auto-filter" method="get"><input type="hidden" name="action" value="faculty"><label class="search-field">Search faculty<input class="form-control" name="q" value="<?=e($q)?>" placeholder="Faculty name or ID"></label></form>
     <div class="table-responsive"><table class="table"><thead><tr><th>Faculty ID</th><th>Name</th><th>Department</th><th>App access</th><th>Bus number</th><th>Action</th></tr></thead><tbody>
     <?php foreach($faculty as $index=>$f): $setting=$settings[$f['f_id']]??['access_enabled'=>1,'bus_no'=>null];$form='faculty-form-'.$index;?>
