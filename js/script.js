@@ -148,7 +148,7 @@ if (location.pathname.endsWith('/staff.php')) {
    const title=document.createElement('strong');title.textContent=notice.title;
    const message=document.createElement('p');message.textContent=notice.message;
    const link=document.createElement('a');link.href='staff.php?action=notifications';link.textContent='View notifications';
-   toast.append(close,title,message,link);document.body.append(toast);notificationTimer=setTimeout(dismiss,30000);
+   toast.append(close,title,message,link);document.body.append(toast);notificationTimer=setTimeout(dismiss,15000);
   }catch(error){/* Keep attendance usable during connection interruptions. */}
  }
  setTimeout(checkNotifications,1500);setInterval(checkNotifications,60000);
