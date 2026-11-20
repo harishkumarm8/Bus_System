@@ -1,16 +1,31 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "*.php": {
-      "runtime": "vercel-php@0.7.1"
+    "api/index.php": {
+      "runtime": "vercel-php@0.9.0",
+      "maxDuration": 60
     }
   },
   "routes": [
-    { "src": "/css/(.*)",    "dest": "/css/$1" },
-    { "src": "/js/(.*)",     "dest": "/js/$1" },
-    { "src": "/assets/(.*)", "dest": "/assets/$1" },
-    { "src": "/index.html",  "dest": "/index.html" },
-    { "src": "/",            "dest": "/index.html" },
-    { "src": "/(.*\\.php)(.*)", "dest": "/$1$2" },
-    { "src": "/(.*)",        "dest": "/login.php" }
+    {
+      "src": "/",
+      "dest": "/index.html"
+    },
+    {
+      "src": "/(login|admin|staff)\\.php",
+      "dest": "/api/index.php"
+    },
+    {
+      "src": "/index.html",
+      "dest": "/index.html"
+    },
+    {
+      "src": "/(css|js|assets)/(.*)",
+      "dest": "/$1/$2"
+    },
+    {
+      "src": "/(.*)",
+      "status": 404
+    }
   ]
 }

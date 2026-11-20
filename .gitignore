@@ -6,3 +6,5 @@ database/*backup*
 .admin-private.ini
 .env
 .env.*
+
+.vercel/

@@ -37,8 +37,27 @@ ini_set('session.use_strict_mode', '1');
 if (!is_writable(ini_get('session.save_path') ?: '')) {
     ini_set('session.save_path', sys_get_temp_dir());
 }
+// Shared sessions survive cold starts and requests handled by different Vercel instances.
+class CloudSessionHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface {
+    private function key(string $id): string { return hash('sha256',$id); }
+    public function open(string $path,string $name): bool { return true; }
+    public function close(): bool { return true; }
+    public function read(string $id): string|false {
+        $row=raw_query(db(),"SELECT payload FROM Attence WHERE record_type='sessions' AND record_key=?",[$this->key($id)])->fetchColumn();
+        if(!$row)return ''; $data=json_decode($row,true,512,JSON_THROW_ON_ERROR);
+        return ($data['expires']??0)>time()?(base64_decode($data['data'],true)?:''):'';
+    }
+    public function write(string $id,string $data): bool {
+        raw_query(db(),"INSERT INTO Attence(record_type,record_key,payload) VALUES ('sessions',?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload)",[$this->key($id),json_encode(['data'=>base64_encode($data),'expires'=>time()+1800],JSON_THROW_ON_ERROR)]);return true;
+    }
+    public function destroy(string $id): bool { raw_query(db(),"DELETE FROM Attence WHERE record_type='sessions' AND record_key=?",[$this->key($id)]);return true; }
+    public function gc(int $max_lifetime): int|false { return raw_query(db(),"DELETE FROM Attence WHERE record_type='sessions' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.expires')) AS UNSIGNED) < ?",[time()])->rowCount(); }
+    public function validateId(string $id): bool { return $this->read($id)!==''; }
+    public function updateTimestamp(string $id,string $data): bool { return $this->write($id,$data); }
+}
+if(getenv('VERCEL')==='1')session_set_save_handler(new CloudSessionHandler(),true);
 session_name('bus_attendance_session');
-session_set_cookie_params(['httponly'=>true,'secure'=>!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off','samesite'=>'Lax','path'=>'/']);
+session_set_cookie_params(['httponly'=>true,'secure'=>getenv('VERCEL')==='1' || (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),'samesite'=>'Lax','path'=>'/']);
 session_start();
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
