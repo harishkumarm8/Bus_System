@@ -5,3 +5,7 @@ database/
 *.md
 .htaccess
 royal-theme-preview.jpg
+
+.admin-private.ini
+.env
+.env.*

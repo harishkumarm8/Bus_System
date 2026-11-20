@@ -83,3 +83,123 @@ h1,h2,h3{letter-spacing:-.025em}.heading-4{font-weight:700;color:#35123f}.headin
 @media(max-width:767px){.college-header{grid-template-columns:1fr;padding:16px;gap:12px}.college-logo{width:360px}.header-account{background:transparent;border:0;padding:0;max-width:100%;overflow-wrap:anywhere}.header-welcome{font-size:12px;line-height:20px}.sidebar{width:272px;padding:80px 16px 24px;top:0}.workspace{margin-left:0}.workspace main,.login-workspace main{padding:24px 16px}.navigation-only{background:#f5f3f6;padding:8px 16px;min-height:64px}.page-heading{align-items:flex-start;gap:12px;margin-bottom:24px}.page-heading>.caption-2{background:transparent;border:0;padding:0}.heading-4{font-size:24px;line-height:32px}.eyebrow{letter-spacing:.06em;margin-bottom:8px}.stats{gap:12px}.stat{min-height:136px;padding:16px;gap:24px}.stat>.caption-2{font-size:12px;line-height:16px;max-width:calc(100% - 24px)}.stat::after{width:24px;height:24px;right:12px;top:12px;border-radius:6px;font-size:14px}.stat strong{font-size:30px;line-height:36px}.panel{padding:16px;border-radius:12px}.section-title{gap:16px}.section-title>.heading-5{flex-basis:100%}.toolbar.auto-filter{padding:12px;gap:16px}.bus-form-grid{grid-template-columns:1fr;gap:16px}.repeat-row{padding:12px;gap:8px;align-items:end}.repeat-row .btn{padding:8px;min-width:64px}.table td,.table th{padding:12px}.login-grid{display:block;padding-top:8px}.login-panel{padding:24px}.login-story{display:none}.page-footer{padding:8px 16px 24px}.modal-body,.modal-header{padding:24px}.modal-footer{padding:16px}.sidebar-footer{padding-bottom:24px}}
 @media(prefers-reduced-motion:no-preference){.page-heading,.stats,.panel{animation:royal-appear .5s cubic-bezier(.22,1,.36,1) both}.stats{animation-delay:.04s}.panel{animation-delay:.08s}@keyframes royal-appear{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}}
 @media(max-width:767px){.section-title>div:first-child{flex:1 1 100%}.section-title>.btn{width:100%}.section-title>div:first-child .heading-5{margin-bottom:8px}}
+
+/* Compact college masthead and full-height transport navigation. */
+.college-header{min-height:80px;padding:12px 32px;grid-template-columns:minmax(0,1fr) auto;gap:24px;background:#fff;box-shadow:none}
+.college-header .college-brand{grid-column:1;justify-content:flex-start}
+.college-header .header-account{grid-column:2;border:0;border-left:1px solid var(--line);border-radius:0;padding:0 0 0 24px;background:transparent}
+.college-logo{width:320px}
+.app-shell .sidebar{top:0;padding:24px 16px 16px;z-index:45;border-top:0}
+.sidebar .brand{padding:0 8px 24px;border-bottom:1px solid #62426b;white-space:normal;gap:12px}
+.brand-title{font-size:16px;line-height:24px;font-weight:700;letter-spacing:-.02em}
+.brand-title>span{display:block;font-size:12px;line-height:16px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:#e8cc8f;margin-top:4px}
+.sidebar .nav-label{margin:24px 12px 16px;font-size:12px;line-height:20px;letter-spacing:.06em}
+.sidebar-footer{margin-top:auto}
+.workspace,.login-workspace{padding-top:80px}
+@media(min-width:768px){.app-shell .college-header{left:256px}.app-shell .workspace main{padding-top:32px}}
+@media(max-width:1023px) and (min-width:768px){.college-header{padding:12px 24px;gap:16px}.college-logo{width:256px}.header-welcome{font-size:12px}.college-header .header-account{padding-left:16px;max-width:192px}}
+@media(max-width:767px){.college-header{position:relative;min-height:72px;padding:16px;gap:12px;grid-template-columns:1fr}.college-header .college-brand{justify-content:center}.college-logo{width:272px}.college-header .header-account{grid-column:1;align-items:center;border:0;padding:0;text-align:center}.workspace,.login-workspace{padding-top:0}.app-shell .sidebar{padding-top:80px}.navigation-only{min-height:56px}.sidebar .brand{padding-bottom:24px}}
+/* Center college identity within the header, independently of account width. */
+@media(min-width:1024px){.college-header{grid-template-columns:minmax(0,1fr) 320px minmax(0,1fr)}.college-header .college-brand{grid-column:2;justify-content:center}.college-header .header-account{grid-column:3;justify-self:end;max-width:100%}.college-header .college-logo{width:320px}}
+.sidebar-backdrop{display:none}
+@media(max-width:767px){
+ .app-shell .sidebar{inset:0 auto 0 0;width:min(288px,85vw);height:100dvh;padding:72px 16px 24px;z-index:1050;transform:translateX(-100%);visibility:hidden;transition:transform .2s ease,visibility .2s}
+ .app-shell .sidebar.open{transform:translateX(0);visibility:visible}
+ .sidebar-backdrop:not([hidden]){display:block;position:fixed;inset:0;border:0;background:#21102980;z-index:1040}
+ body.menu-open{overflow:hidden}
+ .menu-open .menu-button{position:fixed;top:12px;left:16px;z-index:1060}
+ .menu-open .navigation-only{z-index:1060;background:transparent}
+ .app-shell .workspace{margin-left:0;min-width:0;width:100%}
+ .toolbar.auto-filter{display:grid;grid-template-columns:1fr;width:100%}
+ .toolbar.auto-filter label{min-width:0;width:100%}
+ .toolbar .form-control,.toolbar .form-select{width:100%;font-size:16px}
+ .section-title{flex-wrap:wrap;gap:16px}
+ .page-heading{flex-wrap:wrap}
+ .staff-attendance-table{min-width:0!important;table-layout:fixed;width:100%}
+ .staff-attendance-table th,.staff-attendance-table td{padding:12px 6px;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+ .staff-attendance-table th:first-child{width:30%}.staff-attendance-table th:last-child{width:34%}
+ .staff-attendance-table .attendance-actions{display:flex;flex-direction:column;gap:8px;min-width:0}
+ .staff-attendance-table .btn{width:100%;min-height:44px;padding:8px 4px;font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){.app-shell .sidebar{transition:none}}
+/* Sculpted summary cards with restrained college-color accents. */
+.stats{gap:20px}
+.stat{position:relative;overflow:hidden;border-radius:24px 24px 24px 8px;border:1px solid #e7e0ec;border-top:3px solid #9870aa;background:#fff;box-shadow:0 8px 24px #32133e06;padding:24px;min-height:160px}
+.stat:nth-child(2){border-top-color:#669780}.stat:nth-child(3){border-top-color:#c18d72}.stat:nth-child(4){border-top-color:#c8a65d}
+.stat strong{letter-spacing:-.04em;font-weight:700}
+.stat::after{border-radius:16px!important}
+.toolbar.auto-filter{flex-wrap:wrap}.toolbar.auto-filter>label{flex:1 1 144px;min-width:0}.toolbar.auto-filter>.search-field{flex:2 1 224px}.toolbar.auto-filter .form-select{margin-top:8px}
+@media(max-width:767px){.stats{gap:12px}.stat{padding:16px;min-height:136px;border-radius:16px 16px 16px 6px}.toolbar.auto-filter>label{width:100%}}
+/* Compact summary tiles. */
+.stats{gap:12px;margin-bottom:24px;grid-template-columns:repeat(4,minmax(0,240px))}
+.stat{min-height:112px;padding:16px;gap:8px;border-radius:16px;border-top-width:2px;box-shadow:0 4px 12px #32133e05;justify-content:space-between}
+.stat>.caption-2{font-size:12px;line-height:16px;font-weight:500;max-width:calc(100% - 40px);color:#76667d}
+.stat strong{font-size:30px;line-height:36px;letter-spacing:-.025em;overflow-wrap:anywhere}
+.stat::after{width:32px;height:32px;top:16px;right:16px;font-size:16px;border-radius:10px!important}
+@media(max-width:1023px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:767px){.stats{gap:12px}.stat{min-height:104px;padding:12px;gap:8px;border-radius:12px}.stat::after{top:12px;right:12px;width:24px;height:24px;font-size:14px;border-radius:8px!important}.stat>.caption-2{max-width:calc(100% - 32px)}.stat strong{font-size:24px;line-height:32px}}
+/* Mobile account controls, aligned below the college logo. */
+.mobile-header-logout{display:none}
+@media(max-width:767px){
+ .app-shell .college-header .header-account{align-items:flex-end;justify-self:stretch;text-align:right;gap:8px;width:100%;max-width:100%}
+ .app-shell .header-welcome{max-width:100%;overflow-wrap:anywhere}
+ .mobile-header-logout{display:block;margin:0}
+ .mobile-header-logout .btn{min-height:44px;display:inline-flex;align-items:center;gap:8px;padding:8px 16px}
+}
+/* Keep the college identity and account side by side on mobile. */
+@media(max-width:767px){
+ .app-shell .college-header{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:12px;padding:12px 16px}
+ .app-shell .college-header .college-brand{grid-column:1;grid-row:1;justify-content:flex-start;min-width:0}
+ .app-shell .college-header .college-logo{width:100%;max-width:272px;height:auto}
+ .app-shell .college-header .header-account{grid-column:2;grid-row:1;min-width:0;gap:8px}
+ .app-shell .college-header .header-welcome{font-size:12px;line-height:16px;text-wrap:pretty}
+ .mobile-header-logout .btn{padding:8px 12px;font-size:12px;line-height:16px}
+}
+/* Compact attendance columns with single-line headings. */
+.staff-attendance-table th{white-space:nowrap;overflow-wrap:normal}
+@media(max-width:767px){
+ .staff-attendance-table th{white-space:nowrap;overflow-wrap:normal;font-size:12px;line-height:16px;padding:12px 4px}
+ .staff-attendance-table th:nth-child(1){width:38%}
+ .staff-attendance-table th:nth-child(2){width:16%}
+ .staff-attendance-table th:nth-child(3){width:12%}
+ .staff-attendance-table th:nth-child(4){width:34%}
+ .staff-attendance-table td:nth-child(2){font-size:12px;line-height:16px;padding-left:4px;padding-right:4px}
+}
+.session-summary{display:flex;flex-direction:column;gap:8px}
+.session-result{display:flex;flex-direction:column;gap:4px}
+.session-label{font-size:12px;line-height:16px;color:var(--muted)}
+.session-divider{display:none}
+@media(min-width:768px){
+ .staff-attendance-table td{padding-top:12px;padding-bottom:12px}
+ .session-summary,.session-result{flex-direction:row;align-items:center;white-space:nowrap}
+ .session-summary{gap:8px}.session-result{gap:6px}
+ .session-divider{display:inline;color:var(--muted);font-size:12px}
+ .session-summary .status{padding:4px 8px;font-size:12px;line-height:16px}
+}
+.header-notifications{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:16px;text-decoration:none;color:var(--primary);padding:4px 0}
+.header-notifications:hover{text-decoration:underline}
+.notification-actions{display:flex;gap:12px;margin-top:20px;flex-wrap:wrap}
+.notification-compose{max-width:880px}.notification-message{white-space:pre-wrap;overflow-wrap:anywhere}
+.notification-card .section-title{margin-bottom:12px}.notification-card h2{overflow-wrap:anywhere}
+.notification-toast{position:fixed;top:112px;right:24px;width:360px;max-width:calc(100vw - 32px);padding:20px 40px 20px 20px;background:#fff;border:1px solid #e4d9e9;border-left:4px solid #681172;border-radius:16px;box-shadow:0 12px 36px #32133e26;z-index:1030;overflow-wrap:anywhere}
+.notification-toast strong{display:block;font-size:16px;line-height:24px;color:#481653}.notification-toast p{font-size:14px;line-height:20px;margin:8px 0 12px;white-space:pre-wrap;max-height:160px;overflow:auto}.notification-toast a{font-size:12px;font-weight:600}
+.notification-close{position:absolute;top:4px;right:4px;width:36px;height:36px;border:0;background:transparent;font-size:24px;color:#65566c}
+@media(min-width:768px){.app-shell .college-header{min-height:96px}.app-shell .workspace{padding-top:96px}}
+@media(max-width:767px){.app-shell .college-header{gap:12px;padding:12px}.app-shell .college-header .header-account{gap:4px}.header-notifications{min-height:32px}.notification-toast{top:12px;right:12px;max-width:calc(100vw - 24px);padding:16px 44px 16px 16px}.notification-close{width:44px;height:44px}.notification-card .section-title{align-items:flex-start}.notification-compose .btn{min-height:44px}}
+.mobile-toolbar-notifications{display:none}
+.notification-message,.notification-toast p{font-weight:700}
+@media(max-width:767px){
+ .app-shell .header-notifications{display:none}
+ .navigation-only{display:flex;align-items:center;justify-content:space-between;gap:12px}
+ .mobile-toolbar-notifications{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px;font-size:14px;line-height:20px;font-weight:600;color:var(--primary);text-decoration:none}
+ .menu-open .mobile-toolbar-notifications{visibility:hidden}
+}
+.notification-navigation{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px;max-width:880px}
+.notification-navigation .btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;background:#fff}
+.notification-card{max-width:880px;border-radius:16px;border-left:4px solid #b490c2;padding:24px;box-shadow:0 4px 16px #32133e05}
+.notification-card-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.notification-card-icon{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;background:#f2eaf6;border-radius:12px;color:#681172;font-size:20px}
+.notification-card .heading-5{font-size:18px;line-height:28px;margin:0}
+.notification-card .notification-message{font-size:16px;line-height:24px;margin:20px 0;padding:0;color:#38233e}
+.notification-time{display:flex;align-items:center;gap:8px;border-top:1px solid #eee7f1;padding-top:16px;font-size:12px;line-height:20px}
+@media(max-width:767px){.notification-navigation{flex-wrap:wrap;gap:12px;margin-bottom:20px}.notification-navigation>.caption-2{font-size:12px}.notification-card{padding:20px 16px;border-radius:16px;margin-bottom:16px}.notification-card .heading-5{font-size:16px;line-height:24px}.notification-card .section-title{gap:12px;flex-wrap:wrap}.notification-card-heading{flex:1}.notification-card .notification-message{margin:16px 0}}

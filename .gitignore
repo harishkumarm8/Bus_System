@@ -2,3 +2,7 @@
 tmp/
 royal-theme-preview.jpg
 database/*backup*
+
+.admin-private.ini
+.env
+.env.*

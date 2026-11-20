@@ -1,21 +1,23 @@
 <?php
 declare(strict_types=1);
+const ADMIN_USERNAME = 'busadmin@123';
+define('ADMIN_PASSWORD_HASH', getenv('ADMIN_PASSWORD_HASH') ?: ((is_file(__DIR__.'/.admin-private.ini') ? parse_ini_file(__DIR__.'/.admin-private.ini') : [])['password_hash'] ?? ''));
 if(PHP_SAPI!=='cli' && is_file(__DIR__.'/database/migration.lock')) { http_response_code(503); header('Retry-After: 120'); exit('Database migration in progress. Please refresh in a few minutes.'); }
 
 // Credentials are loaded from environment variables (set in Vercel dashboard).
 // Never hardcode secrets here — this file is committed to the repository.
-const TIDB_DB = [
+define('TIDB_DB', [
     'host'    => (getenv('TIDB_HOST')    ?: 'gateway01.ap-northeast-1.prod.aws.tidbcloud.com'),
     'port'    => (int)(getenv('TIDB_PORT') ?: 4000),
     'user'    => (getenv('TIDB_USER')    ?: ''),
     'password'=> (getenv('TIDB_PASSWORD')?: ''),
     'ssl_ca'  => __DIR__.'/certs/isrgrootx1.pem',
-];
-const APP_DB = TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'erp')];
-const ERP_DB = TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'erp')];
+]);
+define('APP_DB', TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'erp')]);
+define('ERP_DB', TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'erp')]);
 
 // Set a random 32+ character secret temporarily, create the admin, then clear it.
-const SETUP_TOKEN = (getenv('SETUP_TOKEN') ?: '');
+define('SETUP_TOKEN', (getenv('SETUP_TOKEN') ?: ''));
 // Fill these ONLY after inspecting the actual schema and existing authentication code.
 const FACULTY_USERNAME_COLUMN = 'f_id';
 const FACULTY_PASSWORD_COLUMN = '';
@@ -33,7 +35,7 @@ ini_set('display_errors', '0');
 ini_set('session.use_strict_mode', '1');
 // Vercel serverless functions use /tmp for writable storage
 if (!is_writable(ini_get('session.save_path') ?: '')) {
-    ini_set('session.save_path', '/tmp');
+    ini_set('session.save_path', sys_get_temp_dir());
 }
 session_name('bus_attendance_session');
 session_set_cookie_params(['httponly'=>true,'secure'=>!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off','samesite'=>'Lax','path'=>'/']);
@@ -53,7 +55,7 @@ function db(bool $ERP = false): PDO {
     $c = $ERP ? ERP_DB : APP_DB;
     $remote = !in_array($c['host'], ['127.0.0.1','localhost','::1'], true);
     if ($ERP && $c['user'] === '') throw new RuntimeException('ERP credentials are not configured. Update config.php.');
-    $options = [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES=>false, PDO::ATTR_TIMEOUT=>5];
+    $options = [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES=>true, PDO::ATTR_TIMEOUT=>5];
     if ($remote) {
         if ($c['ssl_ca'] === '' || !is_file($c['ssl_ca'])) throw new RuntimeException('Configure a valid ERP TLS CA certificate in config.php. Remote MySQL access and verified TLS are required.');
         $options[PDO::MYSQL_ATTR_SSL_CA] = $c['ssl_ca'];
@@ -65,7 +67,8 @@ function db(bool $ERP = false): PDO {
             $cipher = $pdo->query("SHOW STATUS LIKE 'Ssl_cipher'")->fetch();
             if (empty($cipher['Value'])) throw new RuntimeException('ERP connection did not negotiate TLS.');
         }
-        if($ERP) $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+        // TiDB does not enforce SESSION TRANSACTION READ ONLY; guard reference queries below.
+        if($ERP) $GLOBALS['erp_pdo']=$pdo;
         else $GLOBALS['app_pdo']=$pdo;
         $pdo->exec("SET time_zone = '+05:30'");
         return $connections[$key] = $pdo;
@@ -93,19 +96,21 @@ function academic_year($value): ?string {
 }
 // Four-table cloud model: all mutable app entities are typed JSON records in Attence.
 const APP_FIELDS = [
- 'students'=>['student_id','reg_no','student_name','year','dept','bus_no','drop_point','drop_point_status','bus_status'],
- 'attendance'=>['id','student_id','attendance_date','attendance_status','staff_user_id'],
+ 'students'=>['student_id','reg_no','student_name','year','dept','bus_no','drop_point','drop_point_status','bus_status','unavailable_reason','unavailable_note'],
+ 'attendance'=>['id','student_id','attendance_date','attendance_status','staff_user_id','evening_status','evening_staff_user_id','evening_manual'],
  'admins'=>['id','username','password_hash'], 'buses'=>['bus_no','driver_name','driver_phone'],
  'faculty_access'=>['faculty_id','access_enabled','bus_no'],
  'bus_drop_points'=>['bus_no','position','drop_point'],
  'login_attempts'=>['attempt_key','attempts','window_start']
 ];
+function attendance_period(): string { $value=$_POST['period']??$_GET['period']??'Morning';if($value==='All' && in_array($_GET['action']??'',['reports','history','export','pdf_data'],true) && ($_SERVER['REQUEST_METHOD']??'GET')!=='POST')return 'All';return $value==='Evening'?'Evening':'Morning'; }
+function attendance_period_field(bool $all=false): void { echo '<label>Session<select class="form-select" name="period">';foreach($all?['All','Morning','Evening']:['Morning','Evening'] as $value)echo '<option'.(attendance_period()===$value?' selected':'').'>'.$value.'</option>';echo '</select></label>'; }
 function record_key(string $type,array $row): string {
     $fields=['students'=>['student_id'],'attendance'=>['student_id','attendance_date'],'admins'=>['id'],'buses'=>['bus_no'],'faculty_access'=>['faculty_id'],'bus_drop_points'=>['bus_no','position'],'login_attempts'=>['attempt_key']];
     if(!isset($fields[$type]))throw new RuntimeException('Unknown application record type.');
     return hash('sha256',json_encode(array_map(fn($f)=>(string)$row[$f],$fields[$type]),JSON_THROW_ON_ERROR));
 }
-function raw_query(PDO $pdo,string $sql,array $params=[]): PDOStatement { $st=$pdo->prepare($sql);$st->execute($params);return $st; }
+function raw_query(PDO $pdo,string $sql,array $params=[]): PDOStatement { if (!$params) return $pdo->query($sql); $st=$pdo->prepare($sql);$st->execute($params);return $st; }
 function json_field(string $field): string {
     if(!preg_match('/^[a-z_]+$/D',$field))throw new RuntimeException('Invalid record field.');
     return "CASE WHEN JSON_TYPE(JSON_EXTRACT(payload,'$.".$field."'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.".$field."')) END";
@@ -133,6 +138,7 @@ function record_login_attempt(PDO $pdo,string $key): void {
     raw_query($pdo,"INSERT INTO Attence (record_type,record_key,payload) VALUES ('login_attempts',?,JSON_OBJECT('attempt_key',?,'attempts',1,'window_start',DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s'))) ON DUPLICATE KEY UPDATE payload=JSON_SET(payload,'$.attempts',IF($expired,1,CAST(($attempts) AS UNSIGNED)+1),'$.window_start',IF($expired,DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s'),($window)))",[record_key('login_attempts',['attempt_key'=>$key]),$key]);
 }
 function query(PDO $pdo, string $sql, array $params=[]): PDOStatement {
+    if ($pdo === ($GLOBALS['erp_pdo'] ?? null) && !preg_match('/^(SELECT|SHOW)\b/i', trim($sql))) throw new RuntimeException('ERP reference data is read-only.');
     if($pdo===($GLOBALS['app_pdo']??null)) {
         if(!preg_match('/^SELECT\b/i',trim($sql)))throw new RuntimeException('Use typed storage helpers for application writes.');
         if(stripos($sql,'FOR UPDATE')!==false && preg_match('/FROM students WHERE student_id=\?/i',$sql)) {
@@ -141,12 +147,63 @@ function query(PDO $pdo, string $sql, array $params=[]): PDOStatement {
         }
         $tables=implode('|',array_keys(APP_FIELDS));
         $sql=preg_replace_callback('/\b(FROM|JOIN)\s+('.$tables.')\b(?:\s+(?:AS\s+)?(?!WHERE\b|LEFT\b|RIGHT\b|INNER\b|JOIN\b|ORDER\b|GROUP\b|LIMIT\b|FOR\b|ON\b|HAVING\b|UNION\b)([a-zA-Z_]\w*))?/i',function($m){
-            $type=strtolower($m[2]);$columns=[];
-            foreach(APP_FIELDS[$type] as $field){$expr=json_field($field);if($field==='id'&&$type==='attendance')$expr="COALESCE(($expr),record_id)";if(in_array($field,['id','position','attempts','access_enabled'],true))$expr="CAST(($expr) AS SIGNED)";$columns[]=$expr.' AS `'.$field.'`';}
-            return $m[1].' (SELECT '.implode(',',$columns)." FROM Attence WHERE record_type='".$type."') AS ".($m[3]??$type);
+            $type=strtolower($m[2]);$selects=[];
+            $periods=[attendance_period()];
+            foreach($periods as $period){$columns=[];
+                foreach(APP_FIELDS[$type] as $field){$expr=json_field($field);if($type==='attendance' && $period==='Evening'){if($field==='attendance_status')$expr=json_field('evening_status');if($field==='staff_user_id')$expr=json_field('evening_staff_user_id');}if($field==='id'&&$type==='attendance')$expr="COALESCE(($expr),record_id)";if(in_array($field,['id','position','attempts','access_enabled'],true))$expr="CAST(($expr) AS SIGNED)";$columns[]=$expr.' AS `'.$field.'`';}
+                if($type==='attendance')$columns[]="'".$period."' AS attendance_session";
+                $selects[]='SELECT '.implode(',',$columns)." FROM Attence WHERE record_type='".$type."'";
+            }
+            return $m[1].' ('.implode(' UNION ALL ',$selects).') AS '.($m[3]??$type);
         },$sql);
     }
     return raw_query($pdo,$sql,$params);
+}
+function notification_rows(PDO $pdo): array {
+    $rows=raw_query($pdo,"SELECT record_key,payload FROM Attence WHERE record_type='notifications' ORDER BY JSON_UNQUOTE(JSON_EXTRACT(payload,'$.updated_at')) DESC,record_id DESC LIMIT 50")->fetchAll();
+    return array_map(function($r){$v=json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR);$v['key']=$r['record_key'];return $v;},$rows);
+}
+function notifications_route(string $role): void {
+    $action=$_GET['action']??'';
+    if(!in_array($action,['notifications','notification_feed','notification_save','notification_ack'],true))return;
+    if($action==='notification_ack'){check_post();$_SESSION['notification_seen']=input('token',100);header('Content-Type: application/json');echo '{}';exit;}
+    if($action==='notification_feed'){
+        header('Content-Type: application/json');header('Cache-Control: no-store');
+        try{$rows=notification_rows(db());$latest=$rows[0]??null;$token=$latest?($latest['key'].':'.$latest['revision']):'';$fresh=$latest && ($_SESSION['notification_seen']??'')!==$token;
+            echo json_encode(['notification'=>$fresh?$latest:null],JSON_THROW_ON_ERROR);
+        }catch(Throwable $ex){http_response_code(503);echo json_encode(['error'=>'Notifications are temporarily unavailable.']);}exit;
+    }
+    $error='';$edit=null;$rows=[];
+    try{
+        $pdo=db();
+        if($action==='notification_save'){
+            if($role!=='admin'){http_response_code(403);exit('Only administrators can publish notifications.');}
+            check_post();$title='Admin notification';$message=input('message',2000);$key=input('notification_key',64,false);
+            $now=gmdate('Y-m-d H:i:s');$created=$now;
+            if($key!==''){
+                if(!preg_match('/^[a-f0-9]{64}$/D',$key))throw new RuntimeException('Invalid notification.');
+                $old=raw_query($pdo,"SELECT payload FROM Attence WHERE record_type='notifications' AND record_key=?",[$key])->fetchColumn();
+                if(!$old)throw new RuntimeException('Notification not found.');$created=json_decode($old,true)['created_at'];
+            }
+            $data=['title'=>$title,'message'=>$message,'created_at'=>$created,'updated_at'=>$now,'revision'=>bin2hex(random_bytes(16))];
+            if($key===''){raw_query($pdo,"INSERT INTO Attence(record_type,record_key,payload) VALUES ('notifications',?,?)",[bin2hex(random_bytes(32)),json_encode($data,JSON_THROW_ON_ERROR)]);}
+            else raw_query($pdo,"UPDATE Attence SET payload=? WHERE record_type='notifications' AND record_key=?",[json_encode($data,JSON_THROW_ON_ERROR),$key]);
+            flash('Notification published to staff.');go('admin.php?action=notifications');
+        }
+        $rows=notification_rows($pdo);
+        foreach($rows as $row)if($role==='admin' && ($_GET['edit']??'')===$row['key'])$edit=$row;
+        if($rows)$_SESSION['notification_seen']=$rows[0]['key'].':'.$rows[0]['revision'];
+    }catch(Throwable $ex){$error=safe_error($ex);}
+    page_start('Notifications',$role,'notifications');
+    echo '<div class="notification-navigation"><a class="btn btn-outline-secondary" href="'.e($role).'.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to dashboard</a><span class="caption-2">Campus transport updates</span></div>';
+    if($error)echo '<div class="alert alert-danger" role="alert">'.e($error).'</div>';
+    if($role==='admin'){ ?>
+    <section class="panel notification-compose"><h2 class="heading-5"><?=$edit?'Edit notification':'Send a notification'?></h2><p class="caption-2">Messages appear for all staff. Edited messages notify staff again.</p><form method="post" action="admin.php?action=notification_save"><?php csrf_field();?><input type="hidden" name="notification_key" value="<?=e($edit['key']??'')?>"><label class="form-label" for="notice-message">Message</label><textarea class="form-control" id="notice-message" name="message" maxlength="2000" rows="4" required><?=e($edit['message']??'')?></textarea><div class="notification-actions"><button class="btn btn-primary" type="submit"><i class="bi bi-send" aria-hidden="true"></i> <?=$edit?'Save and notify staff':'Send to staff'?></button><?php if($edit):?><a class="btn btn-outline-secondary" href="admin.php?action=notifications">Cancel</a><?php endif;?></div></form></section>
+    <?php }
+    echo '<section aria-label="Published notifications">';
+    if(!$rows)echo '<div class="panel empty-state">No notifications yet.</div>';
+    foreach($rows as $row){echo '<article class="panel notification-card"><div class="section-title"><div class="notification-card-heading"><span class="notification-card-icon"><i class="bi bi-bell" aria-hidden="true"></i></span><h2 class="heading-5">'.e($row['title']).'</h2></div>';if($role==='admin')echo '<a class="btn btn-outline-secondary btn-sm" href="admin.php?action=notifications&amp;edit='.e($row['key']).'">Edit</a>';echo '</div><p class="notification-message">'.e($row['message']).'</p><small class="caption-2 notification-time"><i class="bi bi-clock" aria-hidden="true"></i> Updated '.e(date('d M Y, h:i A',strtotime($row['updated_at'].' UTC'))).'</small></article>';}
+    echo '</section>';page_end();exit;
 }
 function csrf(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32)); }
 function csrf_field(): void { echo '<input type="hidden" name="csrf" value="'.e(csrf()).'">'; }
@@ -207,15 +264,16 @@ function college_logo(bool $system=false): string {
     return '<svg class="'.$class.'" viewBox="'.$view.'" role="img" aria-label="'.$label.'" xmlns="http://www.w3.org/2000/svg"><image href="assets/college-reference.png" width="1912" height="875" /></svg>';
 }
 function page_start(string $title, ?string $role=null, string $active=''): void {
-?> <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="description" content="Campus bus attendance and transport management"><title><?=e($title)?> · Grace College of Engineering</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23550861'/%3E%3Ctext x='12' y='44' font-size='40' fill='white'%3EB%3C/text%3E%3C/svg%3E"><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"><link href="css/style.css?v=grace-3" rel="stylesheet"></head><body><a class="skip-link" href="#main">Skip to content</a>
-<header class="college-header"><a class="college-brand" href="<?=$role?e($role).'.php':'login.php'?>"><? =college_logo()?></a><div class="header-account"><?php if($role):?><span class="header-welcome">Welcome, <?=e($role==='staff'?(($_SESSION['faculty_name']??'Faculty').' ('.$_SESSION['user_id'].')'):$_SESSION['username'])?></span><span class="caption-2"><?=e($role==='admin'?'Administrator':'Faculty / Staff')?></span><?php else:?><span class="header-welcome">Bus attendance</span><span class="caption-2">Campus transport management</span><?php endif;?></div></header>
-<?php if($role): ?><aside class="sidebar" id="sidebar"><a class="brand" href="<?=$role?>.php"><span class="brand-icon"><i class="bi bi-bus-front" aria-hidden="true"></i></span>Bus attendance</a><div class="nav-label">GRACE COLLEGE OF ENGINEERING</div><nav aria-label="Main navigation"><?php
+?> <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="description" content="Campus bus attendance and transport management"><title><?=e($title)?> · Grace College of Engineering</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23550861'/%3E%3Ctext x='12' y='44' font-size='40' fill='white'%3EB%3C/text%3E%3C/svg%3E"><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"><link href="css/style.css?v=grace-15" rel="stylesheet"></head><body data-notification-csrf="<?=$role?e(csrf()):''?>" class="<?=$role?'app-shell':'auth-shell'?>"><a class="skip-link" href="#main">Skip to content</a>
+<header class="college-header"><a class="college-brand" href="<?=$role?e($role).'.php':'login.php'?>"><?=college_logo()?></a><div class="header-account"><?php if($role):?><span class="header-welcome">Welcome, <?=e($role==='staff'?($_SESSION['faculty_name']??'Faculty'):$_SESSION['username'])?></span><span class="caption-2"><?=e($role==='admin'?'Administrator':'Faculty / Staff')?></span><a class="header-notifications" href="<?=e($role)?>.php?action=notifications"><i class="bi bi-bell" aria-hidden="true"></i> Notifications</a><?php if(in_array($role,['admin','staff'],true)):?><form class="mobile-header-logout" method="post" action="login.php?action=logout"><?php csrf_field();?><button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Log out</button></form><?php endif;?><?php else:?><span class="header-welcome">Bus attendance</span><span class="caption-2">Campus transport management</span><?php endif;?></div></header>
+<?php if($role): ?><aside class="sidebar" id="sidebar"><a class="brand" href="<?=$role?>.php"><span class="brand-icon"><i class="bi bi-bus-front" aria-hidden="true"></i></span><span class="brand-title">Bus Attendance<span>System</span></span></a><div class="nav-label">GRACE COLLEGE OF ENGINEERING</div><nav aria-label="Main navigation"><?php
     $items=$role==='admin'?['dashboard'=>['Dashboard','grid'],'students'=>['Student management','people'],'faculty'=>['Faculty management','person-gear'],'add_bus'=>['Add bus','bus-front'],'sync_students'=>['Synchronize students','arrow-repeat'],'reports'=>['Attendance reports','bar-chart']]:['dashboard'=>['Dashboard','grid'],'attendance'=>['Bus attendance','check2-square'],'history'=>['Attendance history','clock-history']];
+    $items['notifications']=['Notifications','bell'];
     foreach($items as $key=>$item) echo '<a '.($active===$key?'aria-current="page"':'').' class="nav-item '.($active===$key?'selected':'').'" href="'.$role.'.php?action='.$key.'"><i class="bi bi-'.$item[1].'" aria-hidden="true"></i>'.e($item[0]).'</a>';
 ?><form class="logout" method="post" action="login.php?action=logout"><?php csrf_field();?><button class="nav-item" type="submit"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>Log out</button></form></nav><div class="sidebar-footer"><span class="status good">TiDB Cloud</span><p class="caption-2">Data stored on TiDB Cloud (Asia-Pacific).</p></div></aside><?php endif;?>
-<div class="<?= $role?'workspace':'login-workspace' ?>"><? php if($role):?><header class="topbar navigation-only"><button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation"><i class="bi bi-list"></i></button></header><?php endif;?><main id="main"><div class="page-heading"><div><div class="eyebrow">GRACE COLLEGE OF ENGINEERING</div><h1 class="heading-4"><?=e($title)?></h1></div><span class="caption-2"><?=e(date('D, d M Y'))?></span></div><?php
+<div class="<?= $role?'workspace':'login-workspace' ?>"><?php if($role):?><header class="topbar navigation-only"><button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation"><i class="bi bi-list"></i></button><a class="mobile-toolbar-notifications" href="<?=e($role)?>.php?action=notifications"><i class="bi bi-bell" aria-hidden="true"></i> Notifications</a></header><?php endif;?><main id="main"><div class="page-heading"><div><div class="eyebrow">GRACE COLLEGE OF ENGINEERING</div><h1 class="heading-4"><?=e($title)?></h1></div><span class="caption-2"><?=e(date('D, d M Y'))?></span></div><?php
     if(isset($_SESSION['flash'])) { [$msg,$type]=$_SESSION['flash'];unset($_SESSION['flash']);echo '<div role="status" class="alert alert-'.e($type).'">'.e($msg).'</div>'; }
 }
-function page_end(): void { echo '</main><footer class="page-footer caption-2">Grace College of Engineering · Bus attendance management</footer></div><script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" defer></script><script src="js/vendor/jspdf.umd.min.js" defer></script><script src="js/vendor/jspdf.plugin.autotable.min.js" defer></script><script src="js/report-pdf.js" defer></script><script src="js/script.js?v=student-route-3" defer></script></body></html>'; }
+function page_end(): void { echo '</main><footer class="page-footer caption-2">Grace College of Engineering · Bus attendance management</footer></div><script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" defer></script><script src="js/vendor/jspdf.umd.min.js" defer></script><script src="js/vendor/jspdf.plugin.autotable.min.js" defer></script><script src="js/report-pdf.js?v=5" defer></script><script src="js/script.js?v=student-route-6" defer></script></body></html>'; }
 function stats(array $items): void { echo '<section class="stats" aria-label="Summary">';foreach($items as $label=>$value)echo '<article class="stat"><span class="caption-2">'.e($label).'</span><strong class="heading-3">'.e($value).'</strong></article>';echo '</section>'; }
 function pager(int $total,int $page,array $params): void { $pages=max(1,(int)ceil($total/25)); echo '<nav class="pagination-bar" aria-label="Pagination"><span class="caption-2">'.e($total).' records · Page '.$page.' of '.$pages.'</span><div>';foreach(['Previous'=>$page-1,'Next'=>$page+1] as $label=>$p) if($p>=1 && $p<=$pages) echo '<a class="btn btn-outline-secondary btn-sm" href="?'.e(http_build_query(array_merge($params,['page'=>$p]))).'">'.$label.'</a> ';echo '</div></nav>'; }

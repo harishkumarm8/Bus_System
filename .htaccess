@@ -4,3 +4,7 @@ Options -Indexes
  Require all denied
 </FilesMatch>
 RedirectMatch 403 ^/bus_attendance/database/
+
+<Files ".admin-private.ini">
+ Require all denied
+</Files>

@@ -1,20 +1,36 @@
 'use strict';
-document.querySelector('.menu-button')?.addEventListener('click', function () {
-  const open = document.querySelector('#sidebar').classList.toggle('open');
-  this.setAttribute('aria-expanded', String(open));
-});
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    document.querySelector('#sidebar')?.classList.remove('open');
-    document.querySelector('.menu-button')?.setAttribute('aria-expanded', 'false');
-  }
-});
+const sidebar = document.querySelector('#sidebar');
+const menuButton = document.querySelector('.menu-button');
+const mobileMenu = window.matchMedia('(max-width: 767px)');
+const backdrop = document.createElement('button');
+backdrop.className = 'sidebar-backdrop';
+backdrop.setAttribute('aria-label', 'Close navigation');
+backdrop.hidden = true;
+if(sidebar) document.body.append(backdrop);
+function setMenu(open) {
+  open = open && mobileMenu.matches;
+  sidebar?.classList.toggle('open', open);
+  if(sidebar) sidebar.inert = mobileMenu.matches && !open;
+  menuButton?.setAttribute('aria-expanded', String(open));
+  backdrop.hidden = !open;
+  document.body.classList.toggle('menu-open', open);
+}
+menuButton?.addEventListener('click', () => setMenu(!sidebar?.classList.contains('open')));
+backdrop.addEventListener('click', () => setMenu(false));
+document.addEventListener('keydown', event => { if(event.key === 'Escape'){setMenu(false);menuButton?.focus();} });
+mobileMenu.addEventListener('change', () => setMenu(false));
+setMenu(false);
+
 document.querySelectorAll('.edit-student').forEach(button => {
   button.addEventListener('click', () => {
     const student = JSON.parse(button.dataset.student);
     ['student_id', 'bus_no', 'bus_status'].forEach(field => {
       document.getElementById('edit-' + field).value = student[field] ?? '';
     });
+    document.getElementById('edit-bus_status').value=student.bus_status==='Not available'?'Inactive':student.bus_status;
+    document.getElementById('edit-unavailable_reason').value=student.unavailable_reason || '';
+    document.getElementById('edit-unavailable_note').value=student.unavailable_note || '';
+    setUnavailable(Boolean(student.unavailable_reason) || student.bus_status==='Not available');
     updateDropPoints(student.drop_point ?? '');
     document.getElementById('edit-name').textContent = student.student_name;
   });
@@ -96,3 +112,42 @@ function decorateLabels(root = document) {
   });
 }
 decorateLabels();
+
+function setUnavailable(active) {
+ const flag=document.getElementById('edit-not_available');if(!flag)return;
+ flag.value=active?'1':'0';
+ document.getElementById('unavailable-toggle').setAttribute('aria-pressed',String(active));
+ document.getElementById('unavailable-toggle').classList.toggle('btn-primary',active);
+ document.getElementById('unavailable-fields').hidden=!active;
+ const reason=document.getElementById('edit-unavailable_reason');reason.required=active;reason.disabled=!active;
+ const other=active && reason.value==='Others';
+ document.getElementById('unavailable-note-wrap').hidden=!other;
+ const note=document.getElementById('edit-unavailable_note');note.required=other;note.disabled=!other;
+ if(active)document.getElementById('edit-bus_status').value='Inactive';
+}
+document.getElementById('unavailable-toggle')?.addEventListener('click',()=>setUnavailable(document.getElementById('edit-not_available').value!=='1'));
+document.getElementById('edit-unavailable_reason')?.addEventListener('change',()=>setUnavailable(true));
+document.getElementById('edit-bus_status')?.addEventListener('change',()=>{if(document.getElementById('edit-bus_status').value==='Active')setUnavailable(false);});
+
+// Staff announcements: escaped DOM text, bounded polling, no browser data storage.
+if (location.pathname.endsWith('/staff.php')) {
+ let notificationToken='';
+ async function checkNotifications(){
+  if(document.hidden)return;
+  try{
+   const response=await fetch('staff.php?action=notification_feed',{credentials:'same-origin',headers:{Accept:'application/json'}});
+   if(!response.ok || !response.headers.get('content-type')?.includes('application/json'))return;
+   const data=await response.json();const notice=data.notification;if(!notice)return;
+   const token=notice.key+':'+notice.revision;if(token===notificationToken)return;notificationToken=token;
+   document.querySelector('.notification-toast')?.remove();
+   const toast=document.createElement('aside');toast.className='notification-toast';toast.setAttribute('role','status');toast.setAttribute('aria-live','polite');
+   const close=document.createElement('button');close.type='button';close.className='notification-close';close.setAttribute('aria-label','Dismiss notification');close.textContent='×';
+   close.addEventListener('click',()=>{toast.remove();const body=new URLSearchParams({csrf:document.body.dataset.notificationCsrf,token});fetch('staff.php?action=notification_ack',{method:'POST',credentials:'same-origin',body}).catch(()=>{});});
+   const title=document.createElement('strong');title.textContent=notice.title;
+   const message=document.createElement('p');message.textContent=notice.message;
+   const link=document.createElement('a');link.href='staff.php?action=notifications';link.textContent='View notifications';
+   toast.append(close,title,message,link);document.body.append(toast);
+  }catch(error){/* Keep attendance usable during connection interruptions. */}
+ }
+ setTimeout(checkNotifications,1500);setInterval(checkNotifications,60000);
+}

@@ -3,9 +3,10 @@ require __DIR__.'/config.php';
 $action=is_string($_GET['action']??null)?$_GET['action']:'';
 if($action==='logout') { check_post(); $_SESSION=[]; $p=session_get_cookie_params(); setcookie(session_name(),'',time()-42000,$p['path'],$p['domain'],$p['secure'],$p['httponly']);session_destroy();go('login.php'); }
 if(isset($_SESSION['role'])) go($_SESSION['role']==='admin'?'admin.php':'staff.php');
+if($action==='setup') go('login.php');
 $error='';$needsSetup=false;
 try {
-    $local=db();$needsSetup=!(bool)query($local,'SELECT id FROM admins LIMIT 1')->fetch();
+    $local=db();
     if($_SERVER['REQUEST_METHOD']==='POST') {
         check_post();$username=input('username',100);$password=$_POST['password']??'';
         if(!is_string($password)||strlen($password)>1024) throw new RuntimeException('Enter a valid password.');
@@ -13,14 +14,8 @@ try {
         // Atomic per-address limit shared across sessions and usernames.
         record_login_attempt($local,$key);
         if((int)query($local,'SELECT attempts FROM login_attempts WHERE attempt_key=?',[$key])->fetchColumn()>10) throw new RuntimeException('Too many login attempts. Wait 15 minutes before trying again.');
-        if($action==='setup') {
-            if(!$needsSetup || strlen(SETUP_TOKEN)<32 || !hash_equals(SETUP_TOKEN,input('setup_token',256))) throw new RuntimeException('Admin setup is unavailable or the setup token is incorrect.');
-            if(strlen($password)<12 || strlen($password)>72) throw new RuntimeException('Use an admin password between 12 and 72 bytes.');
-            store_put($local,'admins',['id'=>1,'username'=>$username,'password_hash'=>password_hash($password,PASSWORD_DEFAULT)]);
-            store_delete($local,'login_attempts','attempt_key',$key);flash('Admin created. Clear SETUP_TOKEN in config.php, then sign in.');go('login.php');
-        }
-        // Resolve the role server-side. A local admin username takes precedence.
-        $admin=query($local,'SELECT * FROM admins WHERE username=?',[$username])->fetch();
+        if($action==='setup') throw new RuntimeException('Admin credentials are configured in config.php.');
+        $admin=hash_equals(ADMIN_USERNAME,$username)?['id'=>1,'password_hash'=>ADMIN_PASSWORD_HASH]:null;
         $role=$admin?'admin':'staff';$id=null;
         if($admin) {
             if($password!=='' && password_verify($password,$admin['password_hash'])) $id=$admin['id'];
