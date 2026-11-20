@@ -131,7 +131,7 @@ document.getElementById('edit-bus_status')?.addEventListener('change',()=>{if(do
 
 // Staff announcements: escaped DOM text, bounded polling, no browser data storage.
 if (location.pathname.endsWith('/staff.php')) {
- let notificationToken='';
+ let notificationToken='';let notificationTimer=null;
  async function checkNotifications(){
   if(document.hidden)return;
   try{
@@ -139,14 +139,16 @@ if (location.pathname.endsWith('/staff.php')) {
    if(!response.ok || !response.headers.get('content-type')?.includes('application/json'))return;
    const data=await response.json();const notice=data.notification;if(!notice)return;
    const token=notice.key+':'+notice.revision;if(token===notificationToken)return;notificationToken=token;
-   document.querySelector('.notification-toast')?.remove();
+   clearTimeout(notificationTimer);document.querySelector('.notification-toast')?.remove();
    const toast=document.createElement('aside');toast.className='notification-toast';toast.setAttribute('role','status');toast.setAttribute('aria-live','polite');
-   const close=document.createElement('button');close.type='button';close.className='notification-close';close.setAttribute('aria-label','Dismiss notification');close.textContent='×';
-   close.addEventListener('click',()=>{toast.remove();const body=new URLSearchParams({csrf:document.body.dataset.notificationCsrf,token});fetch('staff.php?action=notification_ack',{method:'POST',credentials:'same-origin',body}).catch(()=>{});});
+   const close=document.createElement('button');close.type='button';close.className='notification-close';close.setAttribute('aria-label','Dismiss notification');
+   let dismissed=false;
+   const dismiss=()=>{if(dismissed)return;dismissed=true;clearTimeout(notificationTimer);toast.remove();const body=new URLSearchParams({csrf:document.body.dataset.notificationCsrf,token});fetch('staff.php?action=notification_ack',{method:'POST',credentials:'same-origin',body}).catch(()=>{});};
+   close.addEventListener('click',dismiss);
    const title=document.createElement('strong');title.textContent=notice.title;
    const message=document.createElement('p');message.textContent=notice.message;
    const link=document.createElement('a');link.href='staff.php?action=notifications';link.textContent='View notifications';
-   toast.append(close,title,message,link);document.body.append(toast);
+   toast.append(close,title,message,link);document.body.append(toast);notificationTimer=setTimeout(dismiss,30000);
   }catch(error){/* Keep attendance usable during connection interruptions. */}
  }
  setTimeout(checkNotifications,1500);setInterval(checkNotifications,60000);
