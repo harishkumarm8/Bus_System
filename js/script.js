@@ -72,19 +72,19 @@ document.querySelectorAll('.repeat-list').forEach(list => {
   add.addEventListener('click', () => {
     const rows = list.querySelectorAll('.repeat-row');
     if (rows.length >= Number(list.dataset.max)) return;
-    const last = rows[rows.length - 1].querySelector('input,select');
+    const last = rows[rows.length - 1].querySelector('select,input:not(.staff-picker-panel input)');
     if (!last.value.trim()) { last.focus(); last.reportValidity(); return; }
     const row = rows[0].cloneNode(true);
-    row.querySelector('input,select').value = '';
-    list.append(row);refresh();row.querySelector('input,select').focus();
+    row.querySelector('select,input:not(.staff-picker-panel input)').value = '';
+    list.append(row);refresh();row.querySelector('select,input:not(.staff-picker-panel input)').focus();
   });
   list.addEventListener('click', event => {
     const remove = event.target.closest('.remove-row');
     if (!remove) return;
     const row = remove.closest('.repeat-row');
-    if (list.children.length === 1) row.querySelector('input,select').value = '';
+    if (list.children.length === 1) {const field=row.querySelector('select,input:not(.staff-picker-panel input)');field.value='';field.dispatchEvent(new Event('change'));}
     else row.remove();
-    refresh();list.querySelector('input,select').focus();
+    refresh();list.querySelector('select,input:not(.staff-picker-panel input)').focus();
   });
   refresh();
 });
@@ -105,7 +105,7 @@ document.getElementById('edit-bus_no')?.addEventListener('change', () => updateD
 function decorateLabels(root = document) {
   root.querySelectorAll('label').forEach(label => {
     if (label.querySelector('.field-icon')) return;
-    const field = label.querySelector('input,select') || document.getElementById(label.htmlFor);
+    const field = label.querySelector('select,input:not(.staff-picker-panel input)') || document.getElementById(label.htmlFor);
     const name = field?.name || '';
     const icon = /phone/.test(name) ? 'telephone' : /drop/.test(name) ? 'geo-alt' : /bus/.test(name) ? 'bus-front' : /staff|faculty|username|driver_name/.test(name) ? 'person' : /date|year/.test(name) ? 'calendar3' : /dept/.test(name) ? 'buildings' : /password|token/.test(name) ? 'lock' : /status|access/.test(name) ? 'check-circle' : 'search';
     const image = document.createElement('i');image.className = 'bi bi-' + icon + ' field-icon';image.setAttribute('aria-hidden','true');label.prepend(image);
@@ -154,22 +154,34 @@ if (location.pathname.endsWith('/staff.php')) {
  setTimeout(checkNotifications,1500);setInterval(checkNotifications,60000);
 }
 
-const staffSearch=document.getElementById('staff-assignment-search');
-const staffList=document.getElementById('staff-incharge-list');
-if(staffSearch && staffList){
- const original=[...staffList.querySelector('select').options].filter(o=>o.value).map(o=>({value:o.value,label:o.text}));
- function filterStaff(){
-  const term=staffSearch.value.trim().toLocaleLowerCase();
-  const matches=original.filter(o=>o.label.toLocaleLowerCase().includes(term));
-  staffList.querySelectorAll('select').forEach(select=>{
-   const chosen=select.value;
-   const options=matches.slice();const selected=original.find(o=>o.value===chosen);
-   if(selected && !options.some(o=>o.value===chosen))options.unshift(selected);
-   select.replaceChildren(new Option(matches.length?'Select faculty':'No matching staff',''),...options.map(o=>new Option(o.label,o.value)));
-   select.value=chosen;
-  });
-  document.getElementById('staff-search-feedback').textContent=term?matches.length+' matching staff':'';
- }
- staffSearch.addEventListener('input',filterStaff);
- new MutationObserver(filterStaff).observe(staffList,{childList:true});
+
+// Search lives inside each faculty dropdown; the native select remains the submitted field.
+function setupStaffPickers(){
+ document.querySelectorAll('#staff-incharge-list .repeat-row').forEach(row=>{
+  if(row._staffPickerReady)return;row._staffPickerReady=true;
+  row.querySelector('.staff-picker')?.remove();
+  const select=row.querySelector('select');
+  const options=[...select.options].filter(o=>o.value).map(o=>({value:o.value,label:o.text}));
+  select.hidden=true;
+  const picker=document.createElement('div');picker.className='staff-picker';
+  const toggle=document.createElement('button');toggle.type='button';toggle.className='form-select staff-picker-toggle';toggle.setAttribute('aria-expanded','false');
+  const panel=document.createElement('div');panel.className='staff-picker-panel';panel.hidden=true;
+  const search=document.createElement('input');search.type='search';search.className='form-control';search.placeholder='Search name or staff ID';search.setAttribute('aria-label','Search staff');
+  const list=document.createElement('div');list.className='staff-picker-options';
+  function sync(){toggle.textContent=options.find(o=>o.value===select.value)?.label||'Select faculty';}
+  function close(){panel.hidden=true;toggle.setAttribute('aria-expanded','false');}
+  function render(){
+   const term=search.value.trim().toLocaleLowerCase();const matches=options.filter(o=>o.label.toLocaleLowerCase().includes(term));list.replaceChildren();
+   const clear=document.createElement('button');clear.type='button';clear.className='staff-picker-option';clear.textContent='Select faculty';clear.addEventListener('click',()=>{select.value='';sync();close();toggle.focus();});list.append(clear);
+   matches.forEach(o=>{const button=document.createElement('button');button.type='button';button.className='staff-picker-option';button.textContent=o.label;button.setAttribute('aria-pressed',String(o.value===select.value));button.addEventListener('click',()=>{select.value=o.value;select.dispatchEvent(new Event('change',{bubbles:true}));sync();close();toggle.focus();});list.append(button);});
+   if(!matches.length){const empty=document.createElement('p');empty.className='caption-2';empty.textContent='No matching staff';list.append(empty);}
+  }
+  toggle.addEventListener('click',()=>{const open=panel.hidden;panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open){search.value='';render();search.focus();}});
+  search.addEventListener('input',render);picker.addEventListener('keydown',e=>{if(e.key==='Escape'){close();toggle.focus();}});
+  document.addEventListener('click',e=>{if(!picker.contains(e.target))close();});select.addEventListener('change',sync);
+  panel.append(search,list);picker.append(toggle,panel);select.after(picker);sync();
+ });
 }
+setupStaffPickers();
+const staffPickerList=document.getElementById('staff-incharge-list');
+if(staffPickerList)new MutationObserver(setupStaffPickers).observe(staffPickerList,{childList:true});
