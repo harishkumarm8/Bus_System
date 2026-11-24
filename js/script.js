@@ -1,25 +1,57 @@
 'use strict';
-const sidebar = document.querySelector('#sidebar');
-const menuButton = document.querySelector('.menu-button');
-const mobileMenu = window.matchMedia('(max-width: 767px)');
-const backdrop = document.createElement('button');
-backdrop.className = 'sidebar-backdrop';
-backdrop.setAttribute('aria-label', 'Close navigation');
-backdrop.hidden = true;
-if(sidebar) document.body.append(backdrop);
-function setMenu(open) {
-  open = open && mobileMenu.matches;
-  sidebar?.classList.toggle('open', open);
-  if(sidebar) sidebar.inert = mobileMenu.matches && !open;
-  menuButton?.setAttribute('aria-expanded', String(open));
-  backdrop.hidden = !open;
-  document.body.classList.toggle('menu-open', open);
+const dock = document.querySelector('.mobile-dock');
+if (dock) {
+  const mobile = window.matchMedia('(max-width: 767px)');
+  const workspace = document.querySelector('.workspace');
+  const theme = document.getElementById('theme-toggle');
+  const logout = document.querySelector('.mobile-header-logout');
+  const credits = document.querySelector('.developer-credits');
+  const themeHome = theme.parentElement;
+  const logoutHome = logout.parentElement;
+  const creditsHome = credits.parentElement;
+  const profileActions = document.querySelector('.profile-logout');
+
+  function selectTab(tab) {
+    for (const link of dock.querySelectorAll('a')) {
+      if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+  }
+
+  dock.addEventListener('click', event => {
+    const link = event.target.closest('a[data-tab]');
+    if (!mobile.matches || !link || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+    if (!link.hash) selectTab(link.dataset.tab);
+  });
+
+  function syncNavigation() {
+    const panel = mobile.matches && ['#profile', '#settings'].includes(location.hash)
+      ? document.querySelector(location.hash) : null;
+    if (mobile.matches && theme.parentElement === themeHome) {
+      document.querySelector('.mobile-theme-setting').append(theme);
+      profileActions.append(credits, logout);
+    } else if (!mobile.matches && theme.parentElement !== themeHome) {
+      themeHome.prepend(theme);
+      logoutHome.append(logout);
+      creditsHome.append(credits);
+    }
+    workspace.hidden = Boolean(panel);
+    for (const screen of document.querySelectorAll('.mobile-screen')) {
+      screen.classList.toggle('current', screen === panel);
+    }
+    selectTab(panel ? panel.id : dock.dataset.page);
+    if (panel) {
+      panel.querySelector('h1').focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }
+  mobile.addEventListener('change', syncNavigation);
+  window.addEventListener('hashchange', syncNavigation);
+  window.addEventListener('pageshow', event => { if (event.persisted) syncNavigation(); });
+  syncNavigation();
 }
-menuButton?.addEventListener('click', () => setMenu(!sidebar?.classList.contains('open')));
-backdrop.addEventListener('click', () => setMenu(false));
-document.addEventListener('keydown', event => { if(event.key === 'Escape'){setMenu(false);menuButton?.focus();} });
-mobileMenu.addEventListener('change', () => setMenu(false));
-setMenu(false);
 
 document.querySelectorAll('.edit-student').forEach(button => {
   button.addEventListener('click', () => {
@@ -185,3 +217,48 @@ function setupStaffPickers(){
 setupStaffPickers();
 const staffPickerList=document.getElementById('staff-incharge-list');
 if(staffPickerList)new MutationObserver(setupStaffPickers).observe(staffPickerList,{childList:true});
+
+// Mobile details use the displayed table cells, including formatted status and availability notes.
+const directoryList = document.querySelector('.directory-mobile');
+if (directoryList) {
+  const table = directoryList.nextElementSibling.querySelector('table');
+  const details = document.getElementById('studentDetails');
+  const editAction = details.querySelector('[data-directory-edit]');
+  const phone = window.matchMedia('(max-width: 767px)');
+  let opener;
+  let edit;
+
+  directoryList.addEventListener('click', event => {
+    const button = event.target.closest('button[data-row]');
+    if (!button || !phone.matches) return;
+    const row = table.tBodies[0].rows[Number(button.dataset.row)];
+    const fields = details.querySelector('dl');
+    fields.replaceChildren();
+    Array.from(row.cells).slice(0, -1).forEach((cell, index) => {
+      const label = document.createElement('dt');
+      label.textContent = table.tHead.rows[0].cells[index].textContent;
+      const value = document.createElement('dd');
+      value.append(...Array.from(cell.childNodes, node => node.cloneNode(true)));
+      fields.append(label, value);
+    });
+    opener = button;
+    edit = row.querySelector('.edit-student:not(:disabled)');
+    editAction.hidden = !edit || !window.bootstrap?.Modal;
+    details.showModal();
+  });
+
+  editAction.addEventListener('click', () => {
+    if (!edit) return;
+    details.close();
+    document.getElementById('studentModal').addEventListener('hidden.bs.modal', () => {
+      (phone.matches ? opener : edit).focus();
+    }, { once: true });
+    edit.click();
+  });
+  phone.addEventListener('change', () => {
+    if (!phone.matches && details.open) {
+      details.close();
+      edit?.focus();
+    }
+  });
+}

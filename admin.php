@@ -2,6 +2,11 @@
 require __DIR__.'/config.php';require_role('admin');notifications_route('admin');
 $action=is_string($_GET['action']??null)?$_GET['action']:'dashboard';
 if(!in_array($action,['dashboard','students','sync_students','inspect','update_student','reports','export','pdf_data','faculty','update_faculty','add_bus'],true)) { http_response_code(404);page_start('Page not found','admin');echo '<a href="admin.php">Back to dashboard</a>';page_end();exit; }
+$cardLabels = ['total'=>'Synchronized students','active_buses'=>'Active buses','inactive_buses'=>'Inactive buses','active_drops'=>'Active drop points'];
+$card = is_string($_GET['card'] ?? null) && isset($cardLabels[$_GET['card']]) ? $_GET['card'] : null;
+$origin = ($_GET['origin'] ?? $action) === 'dashboard' ? 'dashboard' : 'students';
+$cardContext = $card ? ['card'=>$card,'origin'=>$origin] : [];
+$cardReturn = 'admin.php?'.http_build_query(['action'=>$origin]+$cardContext).'#admin-card-list';
 $error='';$schema=[];
 try {
     $local=db();
@@ -59,7 +64,7 @@ try {
             foreach($selected as $staffId)store_put($local,'faculty_access',['faculty_id'=>$staffId,'access_enabled'=>1,'bus_no'=>$bus],['bus_no']);
             $local->commit();
         } catch(Throwable $ex) { $local->rollBack();throw $ex; }
-        flash('Bus, driver, drop points and staff in charge saved.');go('admin.php?action=add_bus');
+        flash('Bus, driver, drop points and staff in charge saved.');go($card ? $cardReturn : 'admin.php?action=add_bus');
     }
     if($action==='update_faculty') {
         check_post();$id=input('faculty_id',64);$bus=input('bus_no',50,false);$enabled=input('access_enabled',1);
@@ -79,7 +84,7 @@ try {
         if($bs==='Active' && ($bus==='' || $drop==='')) throw new RuntimeException('Assign a bus and drop point before activating them.');
         if(!query($local,'SELECT student_id FROM students WHERE student_id=?',[$id])->fetch()) throw new RuntimeException('Student not found.');
         store_update($local,'students',['student_id'=>$id],['bus_no'=>$bus?:null,'drop_point'=>$drop?:null,'bus_status'=>$bs,'drop_point_status'=>$ds,'unavailable_reason'=>$reason?:null,'unavailable_note'=>$note?:null]);
-        flash('Student transport details saved.');go('admin.php?action=students');
+        flash('Student transport details saved.');go($card ? $cardReturn : 'admin.php?action=students');
     }
     $date=date_value($_GET['date']??date('Y-m-d'));
     $search=is_string($_GET['q']??null)?substr(trim($_GET['q']),0,100):'';
@@ -106,7 +111,7 @@ page_start($titles[$action],'admin',$action==='inspect'?'sync_students':$action)
 if($error)echo '<div class="alert alert-danger" role="alert">'.e($error).'</div>';
 try {
     $local=db();
-    if($action==='add_bus') { render_bus_management($local); } elseif(in_array($action,['faculty','update_faculty'],true)) { render_faculty_management($local); } elseif($action==='sync_students'||$action==='inspect') { ?>
+    if($action==='add_bus') { render_bus_management($local,$cardContext); } elseif(in_array($action,['faculty','update_faculty'],true)) { render_faculty_management($local); } elseif($action==='sync_students'||$action==='inspect') { ?>
     <section class="panel"><h2 class="heading-5">Bring your student directory up to date</h2><p>Students are read from the imported local ERP database. Only students with transport set to yes are imported. Bus assignments and existing local students are preserved.</p><p class="caption-2">Student year is mapped from the ERP class semester. Department uses the college register code mapping, with H&amp;S for first year UG students. Passed out or unrecognized class values remain unassigned. Newly imported students start inactive.</p><form method="post" action="admin.php?action=sync_students"><?php csrf_field();?><button class="btn btn-primary" type="submit"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Synchronize students</button></form></section>
     <section class="panel"><h2 class="heading-5">Inspect ERP structure</h2><p>Read table and column names without exposing faculty credentials or changing ERP data. Verify password storage against your existing ERP authentication code.</p><form method="post" action="admin.php?action=inspect"><?php csrf_field();?><button class="btn btn-outline-secondary">Inspect schema</button></form><?php foreach($schema as $t=>$cols)echo '<h3 class="heading-6 schema-title">'.e($t).'</h3><p>'.e(implode(', ',$cols)).'</p>';?></section>
     <?php } elseif(in_array($action,['reports','export'],true)) {
@@ -123,9 +128,20 @@ try {
         ?>
         <section class="panel"><div class="section-title"><h2 class="heading-5">Daily attendance report</h2><div class="report-downloads"><button type="button" id="download-report-pdf" class="btn btn-primary" data-url="?<?=e(http_build_query(array_merge($reportFilters,['action'=>'pdf_data','date'=>$date,'q'=>$search])))?>"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</button><button type="button" id="download-report-word" class="btn btn-outline-secondary" data-url="?<?=e(http_build_query(array_merge($reportFilters,['action'=>'pdf_data','date'=>$date,'q'=>$search])))?>"><i class="bi bi-file-earmark-word" aria-hidden="true"></i> Download Word</button></div></div><p id="pdf-feedback" role="status" class="caption-2"></p><form class="toolbar auto-filter" method="get"><input type="hidden" name="action" value="reports"><?php attendance_period_field(true);?><label>Date<input class="form-control" type="date" name="date" value="<?=e($date)?>" min="2000-01-01" max="<?=date('Y-m-d')?>"></label><label class="search-field">Search students<input class="form-control" name="q" value="<?=e($search)?>" placeholder="Name or register number"></label><?php foreach(['bus_no'=>'Bus','dept'=>'Department','year'=>'Year','status'=>'Attendance'] as $key=>$label):$options=$key==='status'?['Present','Absent']:array_values(array_unique(array_filter(array_column($reportOptions,$key),fn($v)=>$v!==null && $v!=='')));sort($options);?><label><?=e($label)?><select name="<?=e($key)?>" class="form-select"><option value="">All</option><?php foreach($options as $option):?><option value="<?=e($option)?>" <?=($reportFilters[$key]??'')===(string)$option?'selected':''?>><?=e($option)?></option><?php endforeach;?></select></label><?php endforeach;?></form><div class="table-responsive"><table class="table"><thead><tr><th>Student</th><th>Register number</th><th>Bus / drop point</th><?php if(attendance_period()==='All'):?><th>Morning / Evening</th><?php else:?><th>Session</th><th>Status</th><?php endif;?><th>Recorded by</th></tr></thead><tbody><?php foreach($rows as $r):?><tr><td><strong><?=e($r['student_name'])?></strong><small><?=e($r['dept']?:'Unassigned')?></small></td><td><?=e($r['reg_no'])?></td><td><?=e($r['bus_no']?:'Unassigned')?><small><?=e($r['drop_point']?:'Unassigned')?></small></td><?php if(attendance_period()==='All'):?><td><?=badge($r['attendance_status'])?> / <?=badge($r['evening_status'])?></td><?php else:?><td><?=e($r['attendance_session'])?></td><td><?=badge($r['attendance_status'])?></td><?php endif;?><td><?=e(($recordedByNames[(string)$r['staff_user_id']]??'')?:'Not recorded')?><?php if(attendance_period()==='All' && !empty($r['evening_staff_user_id']) && $r['evening_staff_user_id']!==$r['staff_user_id']):?><small>Evening: <?=e($recordedByNames[(string)$r['evening_staff_user_id']]??'Unknown staff')?></small><?php endif;?></td></tr><?php endforeach;?></tbody></table></div><?php if(!$rows)echo '<div class="empty-state"><i class="bi bi-calendar2-check"></i><h3 class="heading-6">No attendance records</h3><p>Choose another date or ask staff to mark attendance.</p></div>';pager($total,$page,array_merge($reportFilters,['action'=>'reports','date'=>$date,'q'=>$search]));?><div class="report-bottom-actions"><button type="button" class="btn btn-primary download-pdf-bottom"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</button></div></section>
     <?php } else {
-        $buses=bus_options($local);$routePoints=[];foreach(query($local,'SELECT bus_no,drop_point FROM bus_drop_points ORDER BY bus_no,position')->fetchAll() as $stop)$routePoints[$stop['bus_no']][]=$stop['drop_point'];
         $summary=query($local,"SELECT COUNT(*) total,COUNT(DISTINCT CASE WHEN bus_status='Active' THEN NULLIF(bus_no,'') END) active_buses,COUNT(DISTINCT CASE WHEN bus_status='Inactive' THEN NULLIF(bus_no,'') END) inactive_buses,COUNT(DISTINCT CASE WHEN bus_status='Active' THEN NULLIF(TRIM(drop_point),'') END) active_drops FROM students")->fetch();
-        stats(['Synchronized students'=>$summary['total'],'Active buses'=>$summary['active_buses'],'Inactive buses'=>$summary['inactive_buses'],'Active drop points'=>$summary['active_drops']]);
+        $assignment = $card && $card !== 'total' && is_string($_GET['assignment'] ?? null) ? $_GET['assignment'] : '';
+        ?>
+        <section class="stats" id="admin-summary" aria-label="Transport summary">
+        <?php foreach ($cardLabels as $key=>$label): ?>
+            <a class="stat attendance-stat" href="<?=($card === $key && $assignment === '') ? '#admin-card-list' : '?'.e(http_build_query(['action'=>$origin,'card'=>$key])).'#admin-card-list'?>" <?=$card === $key ? 'aria-current="true"' : ''?>>
+                <span class="caption-2"><?=e($label)?></span><strong class="heading-3"><?=e((string)$summary[$key])?></strong>
+            </a>
+        <?php endforeach; ?></section>
+        <?php
+        if ($card && $card !== 'total' && $assignment === '') {
+            admin_transport_list($local, $card, $cardLabels[$card], $cardContext);
+        } else {
+        $buses=bus_options($local);$routePoints=[];foreach(query($local,'SELECT bus_no,drop_point FROM bus_drop_points ORDER BY bus_no,position')->fetchAll() as $stop)$routePoints[$stop['bus_no']][]=$stop['drop_point'];
         $search=$search??'';
         $filters=[];$filterOptions=[];
         $optionRows=query($local,'SELECT DISTINCT year,dept,bus_no FROM students')->fetchAll();
@@ -143,17 +159,80 @@ try {
                 $conditions[]="s.$field=?";$params[]=substr($value,6);
             }
         }
+        $directoryContext = $cardContext;
+        if ($assignment !== '') {
+            $directoryContext['assignment'] = $assignment;
+            $conditions[] = "s.bus_status=?";
+            $params[] = $card === 'inactive_buses' ? 'Inactive' : 'Active';
+            $conditions[] = $card === 'active_drops' ? 'TRIM(s.drop_point)=?' : 's.bus_no=?';
+            $params[] = $assignment;
+        }
         $filtered=$search!=='' || count(array_filter($filters,fn($value)=>$value!==''))>0;
         $studentWhere=implode(' AND ',$conditions);
-        $total=(int)query($local,"SELECT COUNT(*) FROM students s WHERE $studentWhere",$params)->fetchColumn();
+        $total=($filtered || $assignment !== '') ? (int)query($local,"SELECT COUNT(*) FROM students s WHERE $studentWhere",$params)->fetchColumn() : (int)$summary['total'];
         $page=max(1,min((int)($_GET['page']??1),max(1,(int)ceil($total/25))));$offset=($page-1)*25;
         $rows=query($local,"SELECT * FROM students s WHERE $studentWhere ORDER BY s.student_name,s.student_id LIMIT 25 OFFSET $offset",$params)->fetchAll(); ?>
-        <section class="panel"><div class="section-title"><div><h2 class="heading-5">Student directory</h2><p class="caption-2">Manage bus assignments and drop points for your students.</p></div><a class="btn btn-primary" href="?action=sync_students"><i class="bi bi-arrow-repeat"></i> Synchronize students</a></div><form class="toolbar student-filters auto-filter" method="get"><input type="hidden" name="action" value="students"><label class="search-field">Search directory<input class="form-control" name="q" value="<?=e($search)?>" placeholder="Student name or register number"></label><?php foreach(['year'=>'Year','dept'=>'Department','bus_no'=>'Bus'] as $field=>$label):?><label><?=e($label)?><select class="form-select" name="<?=e($field)?>"><option value="">All <?=e(strtolower($label))?> values</option><option value="unassigned" <?=$filters[$field]==='unassigned'?'selected':''?>>Unassigned</option><?php foreach($filterOptions[$field] as $option):?><option value="<?=e('value:'.$option)?>" <?=$filters[$field]==='value:'.$option?'selected':''?>><?=e($option)?></option><?php endforeach;?></select></label><?php endforeach;?><a class="btn btn-outline-secondary" href="admin.php?action=students">Reset</a></form><div class="table-responsive"><table class="table"><thead><tr><th>Student ID</th><th>Student name</th><th>Register number</th><th>Year</th><th>Department</th><th>Bus</th><th>Drop point name</th><th>Bus status</th><th>Action</th></tr></thead><tbody><?php foreach($rows as $r):?><tr><td><?=e($r['student_id'])?></td><td><strong><?=e($r['student_name'])?></strong></td><td><?=e($r['reg_no'])?></td><td><?=e($r['year']??'Unassigned')?></td><td><?=e($r['dept']?:'Unassigned')?></td><td><?=e($r['bus_no']?:'Unassigned')?></td><td><?=e($r['drop_point']?:'Unassigned')?></td><td><?=badge(!empty($r['unavailable_reason']) || $r['bus_status']==='Not available'?'Not available':$r['bus_status'])?><?php if(!empty($r['unavailable_reason'])):?><small>Not available: <?=e($r['unavailable_reason']==='Others'?($r['unavailable_note']??'Others'):$r['unavailable_reason'])?></small><?php endif;?></td><td><button class="btn btn-outline-secondary btn-sm edit-student" data-student="<?=e(json_encode($r,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT))?>" data-bs-toggle="modal" data-bs-target="#studentModal">Edit</button></td></tr><?php endforeach;?></tbody></table></div><?php if(!$rows)echo '<div class="empty-state"><i class="bi bi-people"></i><h3 class="heading-6">'.($filtered?'No matching students':'Your directory starts here').'</h3><p>'.($filtered?'Try another search or reset the filters.':'Synchronize eligible students, then assign their buses and drop points.').'</p></div>';pager($total,$page,array_merge(['action'=>'students','q'=>$search],$filters));?></section>
-        <div class="modal fade" id="studentModal" tabindex="-1" aria-labelledby="modalTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" method="post" action="admin.php?action=update_student"><?php csrf_field();?><input type="hidden" name="student_id" id="edit-student_id"><div class="modal-header"><h2 class="modal-title heading-5" id="modalTitle">Edit transport details</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p id="edit-name"></p><label class="form-label" for="edit-bus_no">Bus number</label><select class="form-select" id="edit-bus_no" name="bus_no" data-routes="<?=e(json_encode($routePoints,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT))?>"><option value="">Unassigned</option><?php foreach($buses as $bus):?><option value="<?=e($bus)?>"><?=e($bus)?></option><?php endforeach;?></select><label class="form-label" for="edit-drop_point">Drop point name</label><select class="form-select" id="edit-drop_point" name="drop_point"><option value="">Select a bus first</option></select><p class="caption-2" id="route-help">Transport details can be edited in every bus status.</p><?php foreach(['bus_status'=>'Bus status'] as $field=>$label):?><label class="form-label" for="edit-<?=$field?>"><?=$label?></label><select class="form-select" id="edit-<?=$field?>" name="<?=$field?>"><option>Active</option><option>Inactive</option></select><?php endforeach;?><div class="mt-3"><input type="hidden" name="not_available" id="edit-not_available" value="0"><button type="button" id="unavailable-toggle" class="btn btn-outline-secondary" aria-pressed="false" aria-controls="unavailable-fields">Not available</button><div id="unavailable-fields" hidden><label class="form-label" for="edit-unavailable_reason">Reason</label><select class="form-select" name="unavailable_reason" id="edit-unavailable_reason"><option value="">Choose a reason</option><option>Final semester</option><option>Own vehicle</option><option>Others</option></select><div id="unavailable-note-wrap" hidden><label class="form-label" for="edit-unavailable_note">Specify the reason</label><textarea class="form-control" name="unavailable_note" id="edit-unavailable_note" maxlength="300" rows="3"></textarea></div></div></div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary">Save changes</button></div></form></div></div>
-    <?php }
+        <section class="panel" <?=$card?'id="admin-card-list" tabindex="-1" aria-labelledby="admin-card-heading"':''?>><div class="section-title"><div><h2 class="heading-5" id="admin-card-heading"><?=e($assignment !== '' ? $cardLabels[$card].' · '.$assignment : ($card ? $cardLabels[$card] : 'Student directory'))?></h2><p class="caption-2">Manage bus assignments and drop points for your students.</p></div><?php if($card):?><a class="btn btn-outline-secondary" href="<?=e($assignment !== '' ? $cardReturn : '?action='.$origin.'#admin-summary')?>"><?=$assignment !== '' ? 'Back to list' : 'Close list'?></a><?php endif;?><a class="btn btn-primary" href="?action=sync_students"><i class="bi bi-arrow-repeat"></i> Synchronize students</a></div><form class="toolbar student-filters auto-filter" method="get"><input type="hidden" name="action" value="<?=e($card ? $origin : 'students')?>"><?php foreach($directoryContext as $key=>$value):?><input type="hidden" name="<?=e($key)?>" value="<?=e($value)?>"><?php endforeach;?><label class="search-field">Search directory<input class="form-control" name="q" value="<?=e($search)?>" placeholder="Student name or register number"></label><?php foreach(['year'=>'Year','dept'=>'Department','bus_no'=>'Bus'] as $field=>$label):?><label><?=e($label)?><select class="form-select" name="<?=e($field)?>"><option value="">All <?=e(strtolower($label))?> values</option><option value="unassigned" <?=$filters[$field]==='unassigned'?'selected':''?>>Unassigned</option><?php foreach($filterOptions[$field] as $option):?><option value="<?=e('value:'.$option)?>" <?=$filters[$field]==='value:'.$option?'selected':''?>><?=e($option)?></option><?php endforeach;?></select></label><?php endforeach;?><a class="btn btn-outline-secondary" href="?<?=e(http_build_query(['action'=>$card ? $origin : 'students']+$directoryContext))?>">Reset</a></form><ul class="directory-mobile" aria-label="Student directory">
+        <?php foreach ($rows as $index => $student): ?>
+            <li><div><strong><?=e($student['student_name'])?></strong>
+                <span>Reg. no. <?=e($student['reg_no'])?></span>
+                <span>Year: <?=e($student['year'] ?? 'Unassigned')?> · Dept: <?=e($student['dept'] ?: 'Unassigned')?></span>
+            </div><button type="button" class="btn btn-outline-secondary btn-sm" data-row="<?=$index?>" aria-haspopup="dialog" aria-controls="studentDetails" aria-label="View details for <?=e($student['student_name'])?>, <?=e($student['reg_no'])?>">View</button></li>
+        <?php endforeach; ?>
+        </ul><div class="table-responsive student-directory-table"><table class="table"><thead><tr><th>Student ID</th><th>Student name</th><th>Register number</th><th>Year</th><th>Department</th><th>Bus</th><th>Drop point name</th><th>Bus status</th><th>Action</th></tr></thead><tbody><?php foreach($rows as $r):?><tr><td><?=e($r['student_id'])?></td><td><strong><?=e($r['student_name'])?></strong></td><td><?=e($r['reg_no'])?></td><td><?=e($r['year']??'Unassigned')?></td><td><?=e($r['dept']?:'Unassigned')?></td><td><?=e($r['bus_no']?:'Unassigned')?></td><td><?=e($r['drop_point']?:'Unassigned')?></td><td><?=badge(!empty($r['unavailable_reason']) || $r['bus_status']==='Not available'?'Not available':$r['bus_status'])?><?php if(!empty($r['unavailable_reason'])):?><small>Not available: <?=e($r['unavailable_reason']==='Others'?($r['unavailable_note']??'Others'):$r['unavailable_reason'])?></small><?php endif;?></td><td><button class="btn btn-outline-secondary btn-sm edit-student" data-student="<?=e(json_encode($r,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT))?>" data-bs-toggle="modal" data-bs-target="#studentModal">Edit</button></td></tr><?php endforeach;?></tbody></table></div><?php if(!$rows)echo '<div class="empty-state"><i class="bi bi-people"></i><h3 class="heading-6">'.($filtered?'No matching students':'Your directory starts here').'</h3><p>'.($filtered?'Try another search or reset the filters.':'Synchronize eligible students, then assign their buses and drop points.').'</p></div>';pager($total,$page,array_merge(['action'=>$card ? $origin : 'students','q'=>$search],$directoryContext,$filters));?></section>
+        <dialog id="studentDetails" aria-labelledby="student-details-title">
+            <div class="modal-content">
+                <div class="modal-header"><h2 class="modal-title heading-5" id="student-details-title">Student details</h2>
+                    <form method="dialog"><button type="submit" class="btn-close" aria-label="Close student details" autofocus></button></form></div>
+                <div class="modal-body"><dl></dl></div>
+                <div class="modal-footer"><form method="dialog"><button class="btn btn-outline-secondary">Close</button></form>
+                    <button type="button" class="btn btn-primary" data-directory-edit>Edit</button></div>
+            </div>
+        </dialog>
+        <div class="modal fade" id="studentModal" tabindex="-1" aria-labelledby="modalTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" method="post" action="?<?=e(http_build_query(['action'=>'update_student']+$cardContext))?>"><?php csrf_field();?><input type="hidden" name="student_id" id="edit-student_id"><div class="modal-header"><h2 class="modal-title heading-5" id="modalTitle">Edit transport details</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body"><p id="edit-name"></p><label class="form-label" for="edit-bus_no">Bus number</label><select class="form-select" id="edit-bus_no" name="bus_no" data-routes="<?=e(json_encode($routePoints,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT))?>"><option value="">Unassigned</option><?php foreach($buses as $bus):?><option value="<?=e($bus)?>"><?=e($bus)?></option><?php endforeach;?></select><label class="form-label" for="edit-drop_point">Drop point name</label><select class="form-select" id="edit-drop_point" name="drop_point"><option value="">Select a bus first</option></select><p class="caption-2" id="route-help">Transport details can be edited in every bus status.</p><?php foreach(['bus_status'=>'Bus status'] as $field=>$label):?><label class="form-label" for="edit-<?=$field?>"><?=$label?></label><select class="form-select" id="edit-<?=$field?>" name="<?=$field?>"><option>Active</option><option>Inactive</option></select><?php endforeach;?><div class="mt-3"><input type="hidden" name="not_available" id="edit-not_available" value="0"><button type="button" id="unavailable-toggle" class="btn btn-outline-secondary" aria-pressed="false" aria-controls="unavailable-fields">Not available</button><div id="unavailable-fields" hidden><label class="form-label" for="edit-unavailable_reason">Reason</label><select class="form-select" name="unavailable_reason" id="edit-unavailable_reason"><option value="">Choose a reason</option><option>Final semester</option><option>Own vehicle</option><option>Others</option></select><div id="unavailable-note-wrap" hidden><label class="form-label" for="edit-unavailable_note">Specify the reason</label><textarea class="form-control" name="unavailable_note" id="edit-unavailable_note" maxlength="300" rows="3"></textarea></div></div></div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary">Save changes</button></div></form></div></div>
+    <?php } }
 } catch(Throwable $ex) { if(!$error)echo '<div class="alert alert-danger">'.e(safe_error($ex)).'</div>'; }
-page_end();
+page_end(in_array($action,['reports','export'],true));
 
+
+function admin_transport_list(PDO $local, string $card, string $title, array $context): void {
+    $drops = $card === 'active_drops';
+    $status = $card === 'inactive_buses' ? 'Inactive' : 'Active';
+    if ($drops) {
+        $sql = "SELECT TRIM(s.drop_point) item, COUNT(*) students,
+                       COUNT(DISTINCT NULLIF(s.bus_no,'')) bus_count
+                FROM students s WHERE s.bus_status=? AND NULLIF(TRIM(s.drop_point),'') IS NOT NULL
+                GROUP BY TRIM(s.drop_point) ORDER BY item";
+    } else {
+        $sql = "SELECT s.bus_no item, b.bus_no registered_bus, b.driver_name, b.driver_phone, COUNT(*) students
+                FROM students s LEFT JOIN buses b ON b.bus_no=s.bus_no
+                WHERE s.bus_status=? AND NULLIF(s.bus_no,'') IS NOT NULL
+                GROUP BY s.bus_no,b.bus_no,b.driver_name,b.driver_phone ORDER BY s.bus_no";
+    }
+    $rows = query($local, $sql, [$status])->fetchAll();
+    ?>
+    <section class="panel admin-card-list" id="admin-card-list" tabindex="-1" aria-labelledby="admin-card-heading">
+        <div class="section-title"><h2 class="heading-5" id="admin-card-heading"><?=e($title)?></h2>
+            <a class="btn btn-outline-secondary" href="?action=<?=e($context['origin'])?>#admin-summary">Close list</a>
+        </div>
+        <?php if (!$rows): ?><p class="empty-state">No matching assignments.</p>
+        <?php else: ?><div class="table-responsive"><table class="table">
+            <thead><tr><th><?=$drops?'Drop point':'Bus'?></th>
+                <?php if ($drops): ?><th>Buses</th><?php else: ?><th>Driver</th><th>Phone</th><?php endif; ?>
+                <th><?=$status?> students</th><th>Actions</th></tr></thead>
+            <tbody><?php foreach ($rows as $row): ?>
+                <tr><th scope="row"><?=e($row['item'])?></th>
+                    <?php if ($drops): ?><td><?=e((string)$row['bus_count'])?></td>
+                    <?php else: ?><td><?=e($row['driver_name'] ?: 'Unassigned')?></td><td><?=e($row['driver_phone'] ?: '—')?></td><?php endif; ?>
+                    <td><?=e((string)$row['students'])?></td>
+                    <td><a class="btn btn-outline-secondary btn-sm" href="?<?=e(http_build_query(['action'=>$context['origin'],'assignment'=>$row['item']] + $context))?>#admin-card-list">Manage students</a>
+                        <?php if (!$drops && $row['registered_bus'] !== null): ?>
+                        <a class="btn btn-outline-secondary btn-sm" href="?<?=e(http_build_query(['action'=>'add_bus','bus'=>$row['registered_bus']] + $context))?>">Edit bus</a>
+                        <?php endif; ?></td></tr>
+            <?php endforeach; ?></tbody></table></div><?php endif; ?>
+    </section>
+    <?php
+}
 
 function render_faculty_management(PDO $local): void {
     $q=is_string($_GET['q']??null)?substr(trim($_GET['q']),0,100):'';
@@ -176,7 +255,7 @@ function render_faculty_management(PDO $local): void {
     <?php endforeach;?></tbody></table></div><?php if(!$faculty):?><div class="empty-state"><h3 class="heading-6">No matching faculty</h3><p>Try another faculty name or ID.</p></div><?php endif;pager($total,$page,['action'=>'faculty','q'=>$q]);?></section><?php
 }
 
-function render_bus_management(PDO $local): void {
+function render_bus_management(PDO $local, array $cardContext): void {
     $edit=is_string($_GET['bus']??null)?$_GET['bus']:'';
     $bus=$edit!==''?query($local,'SELECT * FROM buses WHERE bus_no=?',[$edit])->fetch():false;
     if($edit!=='' && !$bus) throw new RuntimeException('Bus not found.');
@@ -186,13 +265,13 @@ function render_bus_management(PDO $local): void {
     $selectedStaff=$edit!==''?query($local,'SELECT faculty_id FROM faculty_access WHERE bus_no=? ORDER BY faculty_id',[$edit])->fetchAll(PDO::FETCH_COLUMN):[];
     if($_SERVER['REQUEST_METHOD']==='POST')$selectedStaff=is_array($_POST['staff_ids']??null)?array_values(array_filter($_POST['staff_ids'],'is_string')):[];
     $points=array_slice($points?:[''],0,20);$selectedStaff=$selectedStaff?:[''];
-    ?><section class="panel"><h2 class="heading-5"><?=$edit!==''?'Edit bus details':'Add a bus'?></h2><form method="post" action="admin.php?action=add_bus"><?php csrf_field();?><input type="hidden" name="original_bus" value="<?=e($edit)?>">
+    ?><section class="panel"><h2 class="heading-5"><?=$edit!==''?'Edit bus details':'Add a bus'?></h2><form method="post" action="?<?=e(http_build_query(['action'=>'add_bus']+$cardContext))?>"><?php csrf_field();?><input type="hidden" name="original_bus" value="<?=e($edit)?>">
     <div class="bus-form-grid"><label>Bus number<input class="form-control" name="bus_no" maxlength="50" required value="<?=e($bus['bus_no']??'')?>" <?=$edit!==''?'readonly':''?>></label><label>Driver name<input class="form-control" name="driver_name" maxlength="150" required value="<?=e($bus['driver_name']??'')?>"></label><label>Driver phone number<input class="form-control" type="tel" name="driver_phone" maxlength="25" required value="<?=e($bus['driver_phone']??'')?>"></label></div>
     <h3 class="heading-6 mt-4">Drop points</h3><p class="caption-2">Add stops one at a time in route order, up to 20 points.</p>
     <div id="drop-point-list" class="repeat-list" data-max="20"><?php foreach($points as $i=>$point):?><div class="repeat-row"><label><span class="row-label">Drop point <?=$i+1?></span><input class="form-control" name="drop_points[]" maxlength="150" value="<?=e($point)?>" required></label><button type="button" class="btn btn-outline-secondary remove-row">Remove</button></div><?php endforeach;?></div><button type="button" class="btn btn-outline-secondary mt-3 add-row" data-list="drop-point-list">Add another drop point</button>
     <h3 class="heading-6 mt-4">Staff in charge</h3>
     <div id="staff-incharge-list" class="repeat-list" data-max="<?=max(1,count($faculty))?>"><?php foreach($selectedStaff as $i=>$staffId):?><div class="repeat-row"><label><span class="row-label">Staff in charge <?=$i+1?></span><select class="form-select" name="staff_ids[]"><option value="">Select faculty</option><?php foreach($faculty as $f):?><option value="<?=e($f['f_id'])?>" <?=$staffId===$f['f_id']?'selected':''?>><?=e(trim($f['f_fname'].' '.$f['f_lname']).' ('.$f['f_id'].')')?></option><?php endforeach;?></select></label><button type="button" class="btn btn-outline-secondary remove-row">Remove</button></div><?php endforeach;?></div><button type="button" class="btn btn-outline-secondary mt-3 add-row" data-list="staff-incharge-list">Add another staff member</button>
-    <div class="toolbar mt-4"><button class="btn btn-primary">Save bus</button><?php if($edit!==''):?><a class="btn btn-outline-secondary" href="admin.php?action=add_bus">Cancel editing</a><?php endif;?></div></form></section>
+    <div class="toolbar mt-4"><button class="btn btn-primary">Save bus</button><?php if($edit!==''):?><a class="btn btn-outline-secondary" href="<?=e($cardContext ? '?'.http_build_query(['action'=>$cardContext['origin']]+$cardContext).'#admin-card-list' : 'admin.php?action=add_bus')?>">Cancel editing</a><?php endif;?></div></form></section>
     <section class="panel"><h2 class="heading-5">Bus directory</h2>
     <?php $names=[];foreach(db(true)->query('SELECT f_id,f_fname,f_lname FROM erp_faculty')->fetchAll() as $f)$names[$f['f_id']]=trim($f['f_fname'].' '.$f['f_lname']);$buses=query($local,'SELECT * FROM buses ORDER BY bus_no')->fetchAll(); ?>
     <div class="table-responsive"><table class="table"><thead><tr><th>Bus</th><th>Driver</th><th>Phone</th><th>Drop points</th><th>Staff in charge</th><th>Action</th></tr></thead><tbody><?php foreach($buses as $b):$drops=query($local,'SELECT drop_point FROM bus_drop_points WHERE bus_no=? ORDER BY position',[$b['bus_no']])->fetchAll(PDO::FETCH_COLUMN);$staff=query($local,'SELECT faculty_id FROM faculty_access WHERE bus_no=?',[$b['bus_no']])->fetchAll(PDO::FETCH_COLUMN);?><tr><td><?=e($b['bus_no'])?></td><td><?=e($b['driver_name']?:'Not entered')?></td><td><?php if(trim((string)$b['driver_phone'])!==''):?><a href="tel:<?=e(preg_replace('/[^+0-9]/','',$b['driver_phone']))?>" aria-label="Call <?=e($b['driver_name']?:'driver')?>"><?=e($b['driver_phone'])?></a><?php else:?>Not entered<?php endif;?></td><td><?=e(implode(' → ',$drops)?:'Not entered')?></td><td><?=e(implode(', ',array_map(fn($id)=>($names[$id]??'Faculty').' ('.$id.')',$staff))?:'Unassigned')?></td><td><a class="btn btn-outline-secondary btn-sm" href="admin.php?<?=e(http_build_query(['action'=>'add_bus','bus'=>$b['bus_no']]))?>">Edit</a></td></tr><?php endforeach;?></tbody></table></div><?php if(!$buses):?><p class="empty-state">No buses yet. Add your first bus above.</p><?php endif;?></section><?php

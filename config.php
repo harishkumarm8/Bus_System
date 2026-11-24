@@ -1,6 +1,22 @@
 <?php
 declare(strict_types=1);
 const ADMIN_USERNAME = 'busadmin@123';
+if (is_file(__DIR__.'/.env')) {
+    foreach (file(__DIR__.'/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+        $line = trim($line);
+        if ($line === '' || str_starts_with($line, '#')) continue;
+        $parts = explode('=', $line, 2);
+        if (count($parts) === 2) {
+            $k = trim($parts[0]);
+            $v = trim($parts[1], " \t\n\r\0\x0B\"'");
+            if (getenv($k) === false) {
+                putenv("$k=$v");
+                $_ENV[$k] = $v;
+                $_SERVER[$k] = $v;
+            }
+        }
+    }
+}
 define('ADMIN_PASSWORD_HASH', getenv('ADMIN_PASSWORD_HASH') ?: ((is_file(__DIR__.'/.admin-private.ini') ? parse_ini_file(__DIR__.'/.admin-private.ini') : [])['password_hash'] ?? ''));
 if(PHP_SAPI!=='cli' && is_file(__DIR__.'/database/migration.lock')) { http_response_code(503); header('Retry-After: 120'); exit('Database migration in progress. Please refresh in a few minutes.'); }
 
@@ -77,12 +93,15 @@ function db(bool $ERP = false): PDO {
     $options = [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES=>true, PDO::ATTR_TIMEOUT=>5];
     if ($remote) {
         if ($c['ssl_ca'] === '' || !is_file($c['ssl_ca'])) throw new RuntimeException('Configure a valid ERP TLS CA certificate in config.php. Remote MySQL access and verified TLS are required.');
+        // Keep application and read-only ERP work on separate worker-local connections.
+        $options[PDO::ATTR_PERSISTENT] = __DIR__.':'.$key;
         $options[PDO::MYSQL_ATTR_SSL_CA] = $c['ssl_ca'];
         $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
     }
     try {
         $pdo = new PDO("mysql:host={$c['host']};port={$c['port']};dbname={$c['name']};charset=utf8mb4",$c['user'],$c['password'],$options);
         if ($remote) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
             $cipher = $pdo->query("SHOW STATUS LIKE 'Ssl_cipher'")->fetch();
             if (empty($cipher['Value'])) throw new RuntimeException('ERP connection did not negotiate TLS.');
         }
@@ -273,10 +292,21 @@ function require_role(string $role): void {
     if (time()-($_SESSION['last_activity'] ?? 0)>1800) { $_SESSION=[]; go('login.php'); }
     $_SESSION['last_activity']=time();
     if ($role==='staff') {
-        try { $row=query(db(true),"SELECT f_id,f_fname,f_lname FROM erp_faculty WHERE f_id=?",[$_SESSION['user_id']])->fetch(); }
-        catch (Throwable $ex) { http_response_code(503); page_start('ERP verification unavailable'); echo '<div class="alert alert-warning">'.e(safe_error($ex)).'</div><a href="staff.php">Retry verification</a>'; page_end(); exit; }
-        if (!$row || !faculty_enabled((string)$_SESSION['user_id'])) { $_SESSION=[]; go('login.php'); }
-        $_SESSION['faculty_name']=trim($row['f_fname'].' '.$row['f_lname']);
+        // Only verify against ERP when faculty_name is not yet cached in this session,
+        // or every 5 minutes to periodically re-validate access.
+        $needsERP = empty($_SESSION['faculty_name'])
+            || (time() - ($_SESSION['erp_verified_at'] ?? 0)) > 300;
+        if ($needsERP) {
+            try { $row=query(db(true),"SELECT f_id,f_fname,f_lname FROM erp_faculty WHERE f_id=?",[$_SESSION['user_id']])->fetch(); }
+            catch (Throwable $ex) {
+                // If name is cached, allow navigation during transient ERP outage
+                if (!empty($_SESSION['faculty_name'])) { return; }
+                http_response_code(503); page_start('ERP verification unavailable'); echo '<div class="alert alert-warning">'.e(safe_error($ex)).'</div><a href="staff.php">Retry verification</a>'; page_end(); exit;
+            }
+            if (!$row || !faculty_enabled((string)$_SESSION['user_id'])) { $_SESSION=[]; go('login.php'); }
+            $_SESSION['faculty_name']=trim($row['f_fname'].' '.$row['f_lname']);
+            $_SESSION['erp_verified_at']=time();
+        }
     }
 }
 function safe_error(Throwable $ex): string { return $ex instanceof RuntimeException && !$ex instanceof PDOException ? $ex->getMessage() : 'The operation could not be completed. Check database configuration and field lengths, then retry.'; }
@@ -290,16 +320,23 @@ function college_logo(bool $system=false): string {
     return '<svg class="'.$class.'" viewBox="'.$view.'" role="img" aria-label="'.$label.'" xmlns="http://www.w3.org/2000/svg"><image href="assets/college-reference.png" width="1912" height="875" /></svg>';
 }
 function page_start(string $title, ?string $role=null, string $active=''): void {
-?> <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="description" content="Campus bus attendance and transport management"><title><?=e($title)?> · Grace College of Engineering</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23550861'/%3E%3Ctext x='12' y='44' font-size='40' fill='white'%3EB%3C/text%3E%3C/svg%3E"><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"><link href="css/style.css?v=grace-20" rel="stylesheet"></head><body data-notification-csrf="<?=$role?e(csrf()):''?>" class="<?=$role?'app-shell':'auth-shell'?>"><a class="skip-link" href="#main">Skip to content</a>
+?> <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="description" content="Campus bus attendance and transport management"><title><?=e($title)?> · Grace College of Engineering</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23550861'/%3E%3Ctext x='12' y='44' font-size='40' fill='white'%3EB%3C/text%3E%3C/svg%3E"><script src="js/theme.js"></script><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"><link href="css/style.css?v=mobile-nav-1" rel="stylesheet"></head><body data-notification-csrf="<?=$role?e(csrf()):''?>" class="<?=$role?'app-shell':'auth-shell'?>"><a class="skip-link" href="#main">Skip to content</a>
 <header class="college-header"><a class="college-brand" href="<?=$role?e($role).'.php':'login.php'?>"><?=college_logo()?></a><div class="header-account"><?php if($role):?><span class="header-welcome">Welcome, <?=e($role==='staff'?($_SESSION['faculty_name']??'Faculty'):$_SESSION['username'])?></span><span class="caption-2"><?=e($role==='admin'?'Administrator':'Faculty / Staff')?></span><a class="header-notifications" href="<?=e($role)?>.php?action=notifications"><i class="bi bi-bell" aria-hidden="true"></i> Notifications</a><?php if(in_array($role,['admin','staff'],true)):?><form class="mobile-header-logout" method="post" action="login.php?action=logout"><?php csrf_field();?><button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Log out</button></form><?php endif;?><?php else:?><span class="header-welcome">Bus attendance</span><span class="caption-2">Campus transport management</span><?php endif;?></div></header>
 <?php if($role): ?><aside class="sidebar" id="sidebar"><a class="brand" href="<?=$role?>.php"><span class="brand-icon"><i class="bi bi-bus-front" aria-hidden="true"></i></span><span class="brand-title">Bus Attendance<span>System</span></span></a><div class="nav-label">GRACE COLLEGE OF ENGINEERING</div><nav aria-label="Main navigation"><?php
     $items=$role==='admin'?['dashboard'=>['Dashboard','grid'],'students'=>['Student management','people'],'faculty'=>['Faculty management','person-gear'],'add_bus'=>['Add bus','bus-front'],'sync_students'=>['Synchronize students','arrow-repeat'],'reports'=>['Attendance reports','bar-chart']]:['dashboard'=>['Dashboard','grid'],'attendance'=>['Bus attendance','check2-square'],'history'=>['Attendance history','clock-history']];
     $items['notifications']=['Notifications','bell'];
     foreach($items as $key=>$item) echo '<a '.($active===$key?'aria-current="page"':'').' class="nav-item '.($active===$key?'selected':'').'" href="'.$role.'.php?action='.$key.'"><i class="bi bi-'.$item[1].'" aria-hidden="true"></i>'.e($item[0]).'</a>';
-?><form class="logout" method="post" action="login.php?action=logout"><?php csrf_field();?><button class="nav-item" type="submit"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>Log out</button></form></nav><div class="sidebar-footer"><span class="status good">TiDB Cloud</span><p class="caption-2">Data stored on TiDB Cloud (Asia-Pacific).</p></div></aside><?php endif;?>
-<div class="<?= $role?'workspace':'login-workspace' ?>"><?php if($role):?><header class="topbar navigation-only"><button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation"><i class="bi bi-list"></i></button><a class="mobile-toolbar-notifications" href="<?=e($role)?>.php?action=notifications"><i class="bi bi-bell" aria-hidden="true"></i> Notifications</a></header><?php endif;?><main id="main"><div class="page-heading"><div><div class="eyebrow">GRACE COLLEGE OF ENGINEERING</div><h1 class="heading-4"><?=e($title)?></h1></div><span class="caption-2"><?=e(date('d-m-Y'))?></span></div><?php
+?><form class="logout" method="post" action="login.php?action=logout"><?php csrf_field();?><button class="nav-item" type="submit"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>Log out</button></form></nav><div class="sidebar-footer developer-credits" aria-labelledby="developer-credits-title">
+<h2 id="developer-credits-title">+ DEVELOPED BY</h2>
+<p class="caption-2">R. Mohanprashad<br>M. Harishkumar<br>A. Sherwin</p>
+<p class="caption-2">B.Tech AI&amp;DS (2023–2027 Batch)</p>
+<p class="caption-2">Under the guidance of<br>Mrs. N. Nancy Chitra Thilaga<br>HOD of AI&amp;DS</p>
+</div></aside><?php require __DIR__.'/mobile-navigation.php'; endif;?>
+<div class="<?= $role?'workspace':'login-workspace' ?>"><?php if($role):?><header class="topbar navigation-only"><button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation"><i class="bi bi-list"></i></button><a class="mobile-toolbar-notifications" href="<?=e($role)?>.php?action=notifications"><i class="bi bi-bell" aria-hidden="true"></i> Notifications</a></header><?php endif;?><main id="main"><div class="page-heading"><div><div class="eyebrow">GRACE COLLEGE OF ENGINEERING</div><h1 class="heading-4"><?=e($title)?></h1></div><div class="page-heading-side"><button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Switch to dark mode" title="Switch to dark mode"><i class="bi bi-moon icon-moon" aria-hidden="true"></i><i class="bi bi-sun icon-sun" aria-hidden="true"></i></button><span class="header-date caption-2"><?=e(date('d-m-Y'))?></span></div></div><?php
     if(isset($_SESSION['flash'])) { [$msg,$type]=$_SESSION['flash'];unset($_SESSION['flash']);echo '<div role="status" class="alert alert-'.e($type).'">'.e($msg).'</div>'; }
 }
-function page_end(): void { echo '</main><footer class="page-footer caption-2">Grace College of Engineering · Bus attendance management</footer></div><script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" defer></script><script src="js/vendor/jspdf.umd.min.js" defer></script><script src="js/vendor/jspdf.plugin.autotable.min.js" defer></script><script src="js/report-pdf.js?v=10" defer></script><script src="js/script.js?v=student-route-10" defer></script></body></html>'; }
+function page_end(bool $reportDownloads=false): void { echo '</main><footer class="page-footer caption-2">Grace College of Engineering · Bus attendance management</footer></div><script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" defer></script>';
+    if ($reportDownloads) echo '<script src="js/vendor/jspdf.umd.min.js" defer></script><script src="js/vendor/jspdf.plugin.autotable.min.js" defer></script><script src="js/report-pdf.js?v=10" defer></script>';
+    echo '<script src="js/script.js?v=nav-2" defer></script></body></html>'; }
 function stats(array $items): void { echo '<section class="stats'.(count($items)===3?' stats-three':'').'" aria-label="Summary">';foreach($items as $label=>$value)echo '<article class="stat"><span class="caption-2">'.e($label).'</span><strong class="heading-3">'.e($value).'</strong></article>';echo '</section>'; }
 function pager(int $total,int $page,array $params): void { $pages=max(1,(int)ceil($total/25)); echo '<nav class="pagination-bar" aria-label="Pagination"><span class="caption-2">'.e($total).' records · Page '.$page.' of '.$pages.'</span><div>';foreach(['Previous'=>$page-1,'Next'=>$page+1] as $label=>$p) if($p>=1 && $p<=$pages) echo '<a class="btn btn-outline-secondary btn-sm" href="?'.e(http_build_query(array_merge($params,['page'=>$p]))).'">'.$label.'</a> ';echo '</div></nav>'; }
