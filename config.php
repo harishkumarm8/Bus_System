@@ -204,7 +204,12 @@ function report_staff_names(array $rows): array {
     foreach($rows as &$row){$row['staff_name']=$names[(string)($row['staff_user_id']??'')]??'Not recorded';$row['evening_staff_name']=$names[(string)($row['evening_staff_user_id']??'')]??'Not recorded';}unset($row);return $rows;
 }
 function notification_rows(PDO $pdo): array {
-    $rows=raw_query($pdo,"SELECT record_key,payload FROM Attence WHERE record_type='notifications' ORDER BY JSON_UNQUOTE(JSON_EXTRACT(payload,'$.updated_at')) DESC,record_id DESC LIMIT 50")->fetchAll();
+    $scope='';$params=[];
+    if(($_SESSION['role']??'')==='staff'){
+        $bus=query($pdo,'SELECT bus_no FROM faculty_access WHERE faculty_id=?',[$_SESSION['user_id']])->fetchColumn();
+        $scope=" AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.audience')),'General')='General' OR (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.audience'))='Specific' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.bus_no'))=?))";$params[]=$bus?:null;
+    }
+    $rows=raw_query($pdo,"SELECT record_key,payload FROM Attence WHERE record_type='notifications' $scope ORDER BY JSON_UNQUOTE(JSON_EXTRACT(payload,'$.updated_at')) DESC,record_id DESC LIMIT 50",$params)->fetchAll();
     return array_map(function($r){$v=json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR);$v['key']=$r['record_key'];return $v;},$rows);
 }
 function notifications_route(string $role): void {
@@ -229,13 +234,15 @@ function notifications_route(string $role): void {
         if($action==='notification_save'){
             if($role!=='admin'){http_response_code(403);exit('Only administrators can publish notifications.');}
             check_post();$title='Admin notification';$message=input('message',2000);$key=input('notification_key',64,false);
+            $audience=input('audience',20);if(!in_array($audience,['General','Specific'],true))throw new RuntimeException('Choose General or Specific.');
+            $targetBus=$audience==='Specific'?input('target_bus',50):null;if($targetBus!==null)validate_bus($pdo,$targetBus);
             $now=gmdate('Y-m-d H:i:s');$created=$now;
             if($key!==''){
                 if(!preg_match('/^[a-f0-9]{64}$/D',$key))throw new RuntimeException('Invalid notification.');
                 $old=raw_query($pdo,"SELECT payload FROM Attence WHERE record_type='notifications' AND record_key=?",[$key])->fetchColumn();
                 if(!$old)throw new RuntimeException('Notification not found.');$created=json_decode($old,true)['created_at'];
             }
-            $data=['title'=>$title,'message'=>$message,'created_at'=>$created,'updated_at'=>$now,'revision'=>bin2hex(random_bytes(16))];
+            $data=['title'=>$title,'message'=>$message,'audience'=>$audience,'bus_no'=>$targetBus,'created_at'=>$created,'updated_at'=>$now,'revision'=>bin2hex(random_bytes(16))];
             if($key===''){raw_query($pdo,"INSERT INTO Attence(record_type,record_key,payload) VALUES ('notifications',?,?)",[bin2hex(random_bytes(32)),json_encode($data,JSON_THROW_ON_ERROR)]);}
             else raw_query($pdo,"UPDATE Attence SET payload=? WHERE record_type='notifications' AND record_key=?",[json_encode($data,JSON_THROW_ON_ERROR),$key]);
             flash('Notification published to staff.');go('admin.php?action=notifications');
@@ -248,11 +255,11 @@ function notifications_route(string $role): void {
     echo '<div class="notification-navigation"><a class="btn btn-outline-secondary" href="'.e($role).'.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to dashboard</a><span class="caption-2">Campus transport updates</span></div>';
     if($error)echo '<div class="alert alert-danger" role="alert">'.e($error).'</div>';
     if($role==='admin'){ ?>
-    <section class="panel notification-compose"><h2 class="heading-5"><?=$edit?'Edit notification':'Send a notification'?></h2><p class="caption-2">Messages appear for all staff. Each notification appears once per staff member.</p><form method="post" action="admin.php?action=notification_save"><?php csrf_field();?><input type="hidden" name="notification_key" value="<?=e($edit['key']??'')?>"><label class="form-label" for="notice-message">Message</label><textarea class="form-control" id="notice-message" name="message" maxlength="2000" rows="4" required><?=e($edit['message']??'')?></textarea><div class="notification-actions"><button class="btn btn-primary" type="submit"><i class="bi bi-send" aria-hidden="true"></i> <?=$edit?'Save and notify staff':'Send to staff'?></button><?php if($edit):?><a class="btn btn-outline-secondary" href="admin.php?action=notifications">Cancel</a><?php endif;?></div></form></section>
+    <section class="panel notification-compose"><h2 class="heading-5"><?=$edit?'Edit notification':'Send a notification'?></h2><p class="caption-2">Messages appear for all staff. Each notification appears once per staff member.</p><form method="post" action="admin.php?action=notification_save"><?php csrf_field();?><input type="hidden" name="notification_key" value="<?=e($edit['key']??'')?>"><label class="form-label" for="notice-audience">Message type</label><select class="form-select" id="notice-audience" name="audience"><option value="General" <?=($edit['audience']??'General')==='General'?'selected':''?>>General — All buses</option><option value="Specific" <?=($edit['audience']??'')==='Specific'?'selected':''?>>Specific — Selected bus</option></select><div id="notice-bus-wrap" <?=($edit['audience']??'General')==='Specific'?'':'hidden'?>><label class="form-label" for="notice-bus">Bus number</label><select class="form-select" id="notice-bus" name="target_bus"><option value="">Select a bus</option><?php foreach(bus_options($pdo) as $bus):?><option value="<?=e($bus)?>" <?=($edit['bus_no']??'')===$bus?'selected':''?>>Bus <?=e($bus)?></option><?php endforeach;?></select></div><label class="form-label" for="notice-message">Message</label><textarea class="form-control" id="notice-message" name="message" maxlength="2000" rows="4" required><?=e($edit['message']??'')?></textarea><div class="notification-actions"><button class="btn btn-primary" type="submit"><i class="bi bi-send" aria-hidden="true"></i> <?=$edit?'Save and notify staff':'Send to staff'?></button><?php if($edit):?><a class="btn btn-outline-secondary" href="admin.php?action=notifications">Cancel</a><?php endif;?></div></form></section>
     <?php }
     echo '<section aria-label="Published notifications">';
     if(!$rows)echo '<div class="panel empty-state">No notifications yet.</div>';
-    foreach($rows as $row){echo '<article class="panel notification-card"><div class="section-title"><div class="notification-card-heading"><span class="notification-card-icon"><i class="bi bi-bell" aria-hidden="true"></i></span><h2 class="heading-5">'.e($row['title']).'</h2></div>';if($role==='admin')echo '<a class="btn btn-outline-secondary btn-sm" href="admin.php?action=notifications&amp;edit='.e($row['key']).'">Edit</a>';echo '</div><p class="notification-message">'.e($row['message']).'</p><small class="caption-2 notification-time"><i class="bi bi-clock" aria-hidden="true"></i> Updated '.e(date('d-m-Y, h:i A',strtotime($row['updated_at'].' UTC'))).'</small></article>';}
+    foreach($rows as $row){echo '<article class="panel notification-card"><div class="section-title"><div class="notification-card-heading"><span class="notification-card-icon"><i class="bi bi-bell" aria-hidden="true"></i></span><h2 class="heading-5">'.e(($row['audience']??'General')==='Specific'?'Bus '.($row['bus_no']??'').' notification':'General notification').'</h2></div>';if($role==='admin')echo '<a class="btn btn-outline-secondary btn-sm" href="admin.php?action=notifications&amp;edit='.e($row['key']).'">Edit</a>';echo '</div><p class="notification-message">'.e($row['message']).'</p><small class="caption-2 notification-time"><i class="bi bi-clock" aria-hidden="true"></i> Updated '.e(date('d-m-Y, h:i A',strtotime($row['updated_at'].' UTC'))).'</small></article>';}
     echo '</section>';page_end();exit;
 }
 function csrf(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32)); }

@@ -262,3 +262,6 @@ if (directoryList) {
     }
   });
 }
+
+const noticeAudience=document.getElementById('notice-audience');
+if(noticeAudience){const updateAudience=()=>{const specific=noticeAudience.value==='Specific';document.getElementById('notice-bus-wrap').hidden=!specific;const bus=document.getElementById('notice-bus');bus.required=specific;bus.disabled=!specific;};noticeAudience.addEventListener('change',updateAudience);updateAudience();}
