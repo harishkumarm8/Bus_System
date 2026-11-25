@@ -265,3 +265,18 @@ if (directoryList) {
 
 const noticeAudience=document.getElementById('notice-audience');
 if(noticeAudience){const updateAudience=()=>{const specific=noticeAudience.value==='Specific';document.getElementById('notice-bus-wrap').hidden=!specific;const bus=document.getElementById('notice-bus');bus.required=specific;bus.disabled=!specific;};noticeAudience.addEventListener('change',updateAudience);updateAudience();}
+
+const eveningNotice=document.getElementById('evening-unlock-notice');
+if(eveningNotice){
+ const deadline=Date.parse(eveningNotice.dataset.unlockAt);
+ const serverTime=Number(eveningNotice.dataset.serverNow);
+ const started=performance.now();
+ const unlock=()=>{
+  if(serverTime+performance.now()-started<deadline)return false;
+  document.querySelectorAll('[data-evening-locked]').forEach(button=>{button.disabled=false;button.removeAttribute('title');button.removeAttribute('data-evening-locked');});
+  eveningNotice.textContent='Evening attendance is now open.';return true;
+ };
+ const timer=setInterval(()=>{if(unlock())clearInterval(timer);},1000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden && unlock())clearInterval(timer);});
+ if(unlock())clearInterval(timer);
+}

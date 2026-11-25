@@ -355,6 +355,6 @@ function page_start(string $title, ?string $role=null, string $active=''): void 
 }
 function page_end(bool $reportDownloads=false): void { echo '</main><footer class="page-footer caption-2">Grace College of Engineering · Bus attendance management</footer></div><script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" defer></script>';
     if ($reportDownloads) echo '<script src="js/vendor/jspdf.umd.min.js" defer></script><script src="js/vendor/jspdf.plugin.autotable.min.js" defer></script><script src="js/report-pdf.js?v=10" defer></script>';
-    echo '<script src="js/script.js?v=nav-2" defer></script></body></html>'; }
+    echo '<script src="js/script.js?v=evening-auto-1" defer></script></body></html>'; }
 function stats(array $items): void { echo '<section class="stats'.(count($items)===3?' stats-three':'').'" aria-label="Summary">';foreach($items as $label=>$value)echo '<article class="stat"><span class="caption-2">'.e($label).'</span><strong class="heading-3">'.e($value).'</strong></article>';echo '</section>'; }
 function pager(int $total,int $page,array $params): void { $pages=max(1,(int)ceil($total/25)); echo '<nav class="pagination-bar" aria-label="Pagination"><span class="caption-2">'.e($total).' records · Page '.$page.' of '.$pages.'</span><div>';foreach(['Previous'=>$page-1,'Next'=>$page+1] as $label=>$p) if($p>=1 && $p<=$pages) echo '<a class="btn btn-outline-secondary btn-sm" href="?'.e(http_build_query(array_merge($params,['page'=>$p]))).'">'.$label.'</a> ';echo '</div></nav>'; }
