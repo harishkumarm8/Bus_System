@@ -12,10 +12,115 @@ if (dock) {
   const profileActions = document.querySelector('.profile-logout');
 
   function selectTab(tab) {
-    for (const link of dock.querySelectorAll('a')) {
-      if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
+    for (const item of dock.querySelectorAll('[data-tab]')) {
+      if (item.dataset.tab === tab) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
     }
+  }
+
+  const moreButton = dock.querySelector('.mobile-dock-more');
+  const moreMenu = document.getElementById('mobile-more-menu');
+  const moreBackdrop = document.getElementById('mobile-more-backdrop');
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const radialCloseMs = 360;
+  let closeTimer = null;
+
+  function setMoreAppearance(icon, label) {
+    if (!moreButton) return;
+    const defaultIcon = moreButton.dataset.defaultIcon || 'grid';
+    const defaultLabel = moreButton.dataset.defaultLabel || 'More';
+    const nextIcon = icon || defaultIcon;
+    const nextLabel = label || defaultLabel;
+    const isDestination = Boolean(icon && label);
+    const iconEl = moreButton.querySelector('i');
+    const labelEl = moreButton.querySelector('span');
+    if (iconEl) iconEl.className = 'bi bi-' + nextIcon;
+    if (labelEl) labelEl.textContent = nextLabel;
+    moreButton.classList.toggle('has-active-destination', isDestination);
+    moreButton.setAttribute('aria-label', isDestination ? nextLabel + ' (More menu)' : defaultLabel);
+  }
+
+  function setMoreOpen(open, returnFocus = false, afterClose = null) {
+    if (!moreButton || !moreMenu || !moreBackdrop) return;
+    clearTimeout(closeTimer);
+    moreMenu.classList.remove('is-closing');
+    if (open) {
+      moreButton.setAttribute('aria-expanded', 'true');
+      moreMenu.hidden = false;
+      moreBackdrop.hidden = false;
+      void moreMenu.offsetWidth;
+      moreMenu.classList.add('open');
+      moreBackdrop.classList.add('open');
+    } else {
+      const wasOpen = moreButton.getAttribute('aria-expanded') === 'true' || moreMenu.classList.contains('open');
+      moreButton.setAttribute('aria-expanded', 'false');
+      moreMenu.classList.remove('open');
+      moreBackdrop.classList.remove('open');
+      if (reduceMotion.matches || !wasOpen) {
+        moreMenu.hidden = true;
+        moreBackdrop.hidden = true;
+        if (afterClose) afterClose();
+      } else {
+        moreMenu.classList.add('is-closing');
+        closeTimer = setTimeout(() => {
+          moreMenu.classList.remove('is-closing');
+          moreMenu.hidden = true;
+          moreBackdrop.hidden = true;
+          if (afterClose) afterClose();
+        }, radialCloseMs);
+      }
+      if (returnFocus) moreButton.focus({ preventScroll: true });
+    }
+  }
+
+  if (moreButton && moreMenu && moreBackdrop) {
+    moreButton.addEventListener('click', event => {
+      event.stopPropagation();
+      if (moreMenu.classList.contains('is-navigating')) return;
+      setMoreOpen(moreButton.getAttribute('aria-expanded') !== 'true');
+    });
+    moreBackdrop.addEventListener('click', () => {
+      if (!moreMenu.classList.contains('is-navigating')) setMoreOpen(false);
+    });
+    moreMenu.addEventListener('click', event => {
+      const item = event.target.closest('a.radial-item');
+      if (!item) return;
+      if (moreMenu.classList.contains('is-navigating') || moreButton.getAttribute('aria-expanded') !== 'true') {
+        event.preventDefault();
+        return;
+      }
+      if (event.defaultPrevented || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        setMoreOpen(false);
+        return;
+      }
+      event.preventDefault();
+      moreMenu.classList.add('is-navigating');
+      for (const link of moreMenu.querySelectorAll('a.radial-item')) {
+        const current = link === item;
+        link.classList.toggle('active', current);
+        if (current) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
+      setMoreAppearance(item.dataset.icon, item.dataset.label);
+      selectTab('more');
+      const targetHref = item.getAttribute('href');
+      setMoreOpen(false, false, () => {
+        moreMenu.classList.remove('is-navigating');
+        if (targetHref) location.assign(targetHref);
+      });
+    });
+    document.addEventListener('click', event => {
+      if (moreButton.getAttribute('aria-expanded') === 'true' &&
+          !moreMenu.contains(event.target) && !moreButton.contains(event.target)) {
+        setMoreOpen(false);
+      }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && moreButton.getAttribute('aria-expanded') === 'true') {
+        setMoreOpen(false, true);
+      }
+    });
   }
 
   dock.addEventListener('click', event => {
@@ -23,12 +128,22 @@ if (dock) {
     if (!mobile.matches || !link || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 
-    if (!link.hash) selectTab(link.dataset.tab);
+    setMoreOpen(false);
+    if (!link.hash) {
+      setMoreAppearance('', '');
+      selectTab(link.dataset.tab);
+    }
   });
 
   function syncNavigation() {
-    const panel = mobile.matches && ['#profile', '#settings'].includes(location.hash)
+    setMoreOpen(false);
+    const panel = mobile.matches && ['#profile'].includes(location.hash)
       ? document.querySelector(location.hash) : null;
+    if (moreButton) {
+      moreMenu?.classList.remove('is-navigating');
+      if (panel) setMoreAppearance('', '');
+      else setMoreAppearance(moreButton.dataset.activeIcon, moreButton.dataset.activeLabel);
+    }
     if (mobile.matches && theme.parentElement === themeHome) {
       document.querySelector('.mobile-theme-setting').append(theme);
       profileActions.append(credits, logout);
