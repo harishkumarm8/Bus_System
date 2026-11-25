@@ -148,6 +148,10 @@ function evening_attendance_open(string $date, ?DateTimeImmutable $now=null): bo
 }
 function attendance_period(): string { $report=in_array($_GET['action']??'',['reports','history','export','pdf_data'],true) && ($_SERVER['REQUEST_METHOD']??'GET')!=='POST';$value=$_POST['period']??$_GET['period']??($report?'All':'Morning');if($report && $value==='All')return 'All';return $value==='Evening'?'Evening':'Morning'; }
 function attendance_period_field(bool $all=false): void { echo '<label>Session<select class="form-select" name="period">';foreach($all?['All','Morning','Evening']:['Morning','Evening'] as $value)echo '<option'.(attendance_period()===$value?' selected':'').'>'.$value.'</option>';echo '</select></label>'; }
+function evening_value_sql(string $field): string {
+    $morning=$field==='evening_status'?'attendance_status':'staff_user_id';
+    return "CASE WHEN COALESCE(".json_field('evening_manual').",'false') IN ('true','1') THEN ".json_field($field)." WHEN CONCAT(".json_field('attendance_date').",' 16:00:00') <= DATE_FORMAT(UTC_TIMESTAMP()+INTERVAL 330 MINUTE,'%Y-%m-%d %H:%i:%s') THEN ".json_field($morning)." ELSE NULL END";
+}
 function record_key(string $type,array $row): string {
     $fields=['students'=>['student_id'],'attendance'=>['student_id','attendance_date'],'admins'=>['id'],'buses'=>['bus_no'],'faculty_access'=>['faculty_id'],'bus_drop_points'=>['bus_no','position'],'login_attempts'=>['attempt_key']];
     if(!isset($fields[$type]))throw new RuntimeException('Unknown application record type.');
@@ -193,7 +197,7 @@ function query(PDO $pdo, string $sql, array $params=[]): PDOStatement {
             $type=strtolower($m[2]);$selects=[];
             $periods=[attendance_period()];
             foreach($periods as $period){$columns=[];
-                foreach(APP_FIELDS[$type] as $field){$expr=json_field($field);if($type==='attendance' && $period==='Evening'){if($field==='attendance_status')$expr=json_field('evening_status');if($field==='staff_user_id')$expr=json_field('evening_staff_user_id');}if($field==='id'&&$type==='attendance')$expr="COALESCE(($expr),record_id)";if(in_array($field,['id','position','attempts','access_enabled'],true))$expr="CAST(($expr) AS SIGNED)";$columns[]=$expr.' AS `'.$field.'`';}
+                foreach(APP_FIELDS[$type] as $field){$expr=($type==='attendance' && in_array($field,['evening_status','evening_staff_user_id'],true))?evening_value_sql($field):json_field($field);if($type==='attendance' && $period==='Evening'){if($field==='attendance_status')$expr=evening_value_sql('evening_status');if($field==='staff_user_id')$expr=evening_value_sql('evening_staff_user_id');}if($field==='id'&&$type==='attendance')$expr="COALESCE(($expr),record_id)";if(in_array($field,['id','position','attempts','access_enabled'],true))$expr="CAST(($expr) AS SIGNED)";$columns[]=$expr.' AS `'.$field.'`';}
                 if($type==='attendance')$columns[]="'".$period."' AS attendance_session";
                 $selects[]='SELECT '.implode(',',$columns)." FROM Attence WHERE record_type='".$type."'";
             }
@@ -355,6 +359,6 @@ function page_start(string $title, ?string $role=null, string $active=''): void 
 }
 function page_end(bool $reportDownloads=false): void { echo '</main><footer class="page-footer caption-2">Grace College of Engineering · Bus attendance management</footer></div><script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" defer></script>';
     if ($reportDownloads) echo '<script src="js/vendor/jspdf.umd.min.js" defer></script><script src="js/vendor/jspdf.plugin.autotable.min.js" defer></script><script src="js/report-pdf.js?v=10" defer></script>';
-    echo '<script src="js/script.js?v=evening-auto-1" defer></script></body></html>'; }
+    echo '<script src="js/script.js?v=evening-fill-2" defer></script></body></html>'; }
 function stats(array $items): void { echo '<section class="stats'.(count($items)===3?' stats-three':'').'" aria-label="Summary">';foreach($items as $label=>$value)echo '<article class="stat"><span class="caption-2">'.e($label).'</span><strong class="heading-3">'.e($value).'</strong></article>';echo '</section>'; }
 function pager(int $total,int $page,array $params): void { $pages=max(1,(int)ceil($total/25)); echo '<nav class="pagination-bar" aria-label="Pagination"><span class="caption-2">'.e($total).' records · Page '.$page.' of '.$pages.'</span><div>';foreach(['Previous'=>$page-1,'Next'=>$page+1] as $label=>$p) if($p>=1 && $p<=$pages) echo '<a class="btn btn-outline-secondary btn-sm" href="?'.e(http_build_query(array_merge($params,['page'=>$p]))).'">'.$label.'</a> ';echo '</div></nav>'; }
