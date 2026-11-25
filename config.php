@@ -141,6 +141,11 @@ const APP_FIELDS = [
  'bus_drop_points'=>['bus_no','position','drop_point'],
  'login_attempts'=>['attempt_key','attempts','window_start']
 ];
+function evening_attendance_open(string $date, ?DateTimeImmutable $now=null): bool {
+    $zone=new DateTimeZone('Asia/Kolkata');
+    $now=$now??new DateTimeImmutable('now',$zone);
+    return $now >= new DateTimeImmutable($date.' 16:00:00',$zone);
+}
 function attendance_period(): string { $report=in_array($_GET['action']??'',['reports','history','export','pdf_data'],true) && ($_SERVER['REQUEST_METHOD']??'GET')!=='POST';$value=$_POST['period']??$_GET['period']??($report?'All':'Morning');if($report && $value==='All')return 'All';return $value==='Evening'?'Evening':'Morning'; }
 function attendance_period_field(bool $all=false): void { echo '<label>Session<select class="form-select" name="period">';foreach($all?['All','Morning','Evening']:['Morning','Evening'] as $value)echo '<option'.(attendance_period()===$value?' selected':'').'>'.$value.'</option>';echo '</select></label>'; }
 function record_key(string $type,array $row): string {
