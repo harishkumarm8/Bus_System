@@ -213,7 +213,13 @@ function notifications_route(string $role): void {
     if($action==='notification_ack'){check_post();$_SESSION['notification_seen']=input('token',100);header('Content-Type: application/json');echo '{}';exit;}
     if($action==='notification_feed'){
         header('Content-Type: application/json');header('Cache-Control: no-store');
-        try{$rows=notification_rows(db());$latest=$rows[0]??null;$token=$latest?($latest['key'].':'.$latest['revision']):'';$fresh=$latest && ($_SESSION['notification_seen']??'')!==$token;
+        try{
+            $pdo=db();$rows=notification_rows($pdo);$latest=$rows[0]??null;$fresh=false;
+            if($latest && $role==='staff'){
+                $key=hash('sha256',json_encode([(string)$_SESSION['user_id'],$latest['key']],JSON_THROW_ON_ERROR));
+                $receipt=json_encode(['faculty_id'=>(string)$_SESSION['user_id'],'notification_key'=>$latest['key'],'seen_at'=>gmdate('Y-m-d H:i:s')],JSON_THROW_ON_ERROR);
+                $fresh=raw_query($pdo,"INSERT IGNORE INTO Attence(record_type,record_key,payload) VALUES ('notification_receipts',?,?)",[$key,$receipt])->rowCount()===1;
+            }
             echo json_encode(['notification'=>$fresh?$latest:null],JSON_THROW_ON_ERROR);
         }catch(Throwable $ex){http_response_code(503);echo json_encode(['error'=>'Notifications are temporarily unavailable.']);}exit;
     }
@@ -242,7 +248,7 @@ function notifications_route(string $role): void {
     echo '<div class="notification-navigation"><a class="btn btn-outline-secondary" href="'.e($role).'.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to dashboard</a><span class="caption-2">Campus transport updates</span></div>';
     if($error)echo '<div class="alert alert-danger" role="alert">'.e($error).'</div>';
     if($role==='admin'){ ?>
-    <section class="panel notification-compose"><h2 class="heading-5"><?=$edit?'Edit notification':'Send a notification'?></h2><p class="caption-2">Messages appear for all staff. Edited messages notify staff again.</p><form method="post" action="admin.php?action=notification_save"><?php csrf_field();?><input type="hidden" name="notification_key" value="<?=e($edit['key']??'')?>"><label class="form-label" for="notice-message">Message</label><textarea class="form-control" id="notice-message" name="message" maxlength="2000" rows="4" required><?=e($edit['message']??'')?></textarea><div class="notification-actions"><button class="btn btn-primary" type="submit"><i class="bi bi-send" aria-hidden="true"></i> <?=$edit?'Save and notify staff':'Send to staff'?></button><?php if($edit):?><a class="btn btn-outline-secondary" href="admin.php?action=notifications">Cancel</a><?php endif;?></div></form></section>
+    <section class="panel notification-compose"><h2 class="heading-5"><?=$edit?'Edit notification':'Send a notification'?></h2><p class="caption-2">Messages appear for all staff. Each notification appears once per staff member.</p><form method="post" action="admin.php?action=notification_save"><?php csrf_field();?><input type="hidden" name="notification_key" value="<?=e($edit['key']??'')?>"><label class="form-label" for="notice-message">Message</label><textarea class="form-control" id="notice-message" name="message" maxlength="2000" rows="4" required><?=e($edit['message']??'')?></textarea><div class="notification-actions"><button class="btn btn-primary" type="submit"><i class="bi bi-send" aria-hidden="true"></i> <?=$edit?'Save and notify staff':'Send to staff'?></button><?php if($edit):?><a class="btn btn-outline-secondary" href="admin.php?action=notifications">Cancel</a><?php endif;?></div></form></section>
     <?php }
     echo '<section aria-label="Published notifications">';
     if(!$rows)echo '<div class="panel empty-state">No notifications yet.</div>';
