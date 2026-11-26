@@ -42,4 +42,4 @@ page_start($action==='setup'?'Set up your workspace':'Bus attendance management'
 <?php if($action==='setup'):?><label class="form-label" for="setup_token">Setup token</label><input class="form-control" id="setup_token" name="setup_token" type="password" autocomplete="off" required><p class="caption-2">Set a random secret of at least 32 characters in config.php first.</p><?php endif;?>
 <button class="btn btn-primary w-100 login-submit" type="submit"><?=$action==='setup'?'Create admin account':'Sign in'?> <i class="bi bi-arrow-right" aria-hidden="true"></i></button></form>
 <?php if($needsSetup && $action!=='setup'):?><a class="setup-link" href="login.php?action=setup">Set up the first admin account</a><?php elseif($action==='setup'):?><a class="setup-link" href="login.php">Back to sign in</a><?php endif;?>
-</article></section><?php page_end(); ?>
+</article></section><?php page_end(false, true); ?>
