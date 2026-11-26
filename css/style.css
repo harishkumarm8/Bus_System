@@ -3195,17 +3195,21 @@ body {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .auth-shell:not(:has(.alert-danger)) .page-heading {
+  html:not(.cinematic-intro):not(.cinematic-done) .auth-shell:not(:has(.alert-danger)) .page-heading {
     animation: login-welcome-fade 520ms cubic-bezier(.22, 1, .36, 1) 60ms both;
   }
-  .auth-shell:not(:has(.alert-danger)) .login-story {
+  html:not(.cinematic-intro):not(.cinematic-done) .auth-shell:not(:has(.alert-danger)) .login-story {
     animation: login-welcome-fade 560ms cubic-bezier(.22, 1, .36, 1) 120ms both;
   }
-  .auth-shell:not(:has(.alert-danger)) .login-panel {
+  html:not(.cinematic-intro):not(.cinematic-done) .auth-shell:not(:has(.alert-danger)) .login-panel {
     animation: login-card-reveal 620ms cubic-bezier(.22, 1, .36, 1) 200ms both;
   }
-  .auth-shell:not(:has(.alert-danger)) .page-footer {
+  html:not(.cinematic-intro):not(.cinematic-done) .auth-shell:not(:has(.alert-danger)) .page-footer {
     animation: login-welcome-fade 560ms cubic-bezier(.22, 1, .36, 1) 260ms both;
+  }
+  html.cinematic-intro .auth-shell :is(.page-heading, .login-story, .login-panel, .page-footer),
+  html.cinematic-done .auth-shell :is(.page-heading, .login-story, .login-panel, .page-footer) {
+    animation: none !important;
   }
   @keyframes login-welcome-fade {
     from {
@@ -3226,5 +3230,142 @@ body {
       opacity: 1;
       transform: translate3d(0, 0, 0) scale(1);
     }
+  }
+}
+
+/* Cinematic spark -> particle wave -> existing login reveal sequence (.auth-shell launch only) */
+.cinematic-intro-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 60;
+  pointer-events: none;
+}
+.cinematic-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 61;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.cinematic-logo-wrap {
+  position: relative;
+  width: min(380px, 78vw);
+  margin-top: -8vh;
+  opacity: 0;
+  transform: scale(0.94);
+  filter: drop-shadow(0 0 18px rgb(192 132 252 / 48%));
+  transition:
+    opacity 460ms cubic-bezier(.22, 1, .36, 1),
+    transform 680ms cubic-bezier(.22, 1, .36, 1),
+    filter 560ms cubic-bezier(.22, 1, .36, 1);
+  will-change: transform, opacity;
+}
+.cinematic-logo-wrap.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+.cinematic-logo-wrap.is-lifting {
+  filter: drop-shadow(0 0 8px rgb(192 132 252 / 20%));
+}
+.cinematic-logo-wrap.is-fading-to-light,
+.cinematic-logo-wrap.is-settled {
+  opacity: 0;
+}
+.cinematic-logo-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2144 / 361;
+  object-fit: cover;
+  object-position: 50% 49.4%;
+}
+.cinematic-title-wrap {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(520px, 90vw);
+  text-align: center;
+  opacity: 0;
+  transform: translate(-50%, -44%) scale(0.96);
+  transition:
+    opacity 360ms cubic-bezier(.22, 1, .36, 1),
+    transform 440ms cubic-bezier(.22, 1, .36, 1);
+}
+.cinematic-title-wrap.is-visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.cinematic-title-wrap.is-settling {
+  opacity: 0;
+  transform: translate(-50%, -56%) scale(0.98);
+}
+.cinematic-bus-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: rgb(101 25 111 / 78%);
+  border: 1px solid rgb(232 204 255 / 44%);
+  color: #FDE68A;
+  box-shadow: 0 8px 26px rgb(168 85 247 / 42%), inset 0 1px 0 rgb(255 255 255 / 26%);
+}
+.cinematic-title {
+  font-size: clamp(20px, 3.4vw, 30px);
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: #F8F3FF;
+  text-shadow: 0 2px 18px rgb(168 85 247 / 45%);
+}
+html.cinematic-intro:not(.cinematic-revealing) body.auth-shell {
+  background: #07020D;
+}
+html.cinematic-intro:not(.cinematic-revealing) body.auth-shell :is(.college-header, .page-heading, .login-story, .login-panel, .page-footer) {
+  opacity: 0;
+  pointer-events: none;
+}
+html.cinematic-intro body.auth-shell .college-header {
+  transform: translate3d(0, -10px, 0);
+  transition: opacity 520ms cubic-bezier(.22, 1, .36, 1) 120ms, transform 560ms cubic-bezier(.22, 1, .36, 1) 120ms;
+}
+html.cinematic-intro body.auth-shell .page-heading {
+  transform: translate3d(0, 12px, 0);
+  transition: opacity 520ms cubic-bezier(.22, 1, .36, 1) 200ms, transform 560ms cubic-bezier(.22, 1, .36, 1) 200ms;
+}
+html.cinematic-intro body.auth-shell .login-story {
+  transform: translate3d(0, 14px, 0);
+  transition: opacity 560ms cubic-bezier(.22, 1, .36, 1) 280ms, transform 600ms cubic-bezier(.22, 1, .36, 1) 280ms;
+}
+html.cinematic-intro body.auth-shell .login-panel {
+  transform: translate3d(0, 18px, 0) scale(0.985);
+  transition: opacity 640ms cubic-bezier(.22, 1, .36, 1) 360ms, transform 680ms cubic-bezier(.22, 1, .36, 1) 360ms;
+}
+html.cinematic-intro body.auth-shell .page-footer {
+  transform: translate3d(0, 10px, 0);
+  transition: opacity 560ms cubic-bezier(.22, 1, .36, 1) 420ms, transform 600ms cubic-bezier(.22, 1, .36, 1) 420ms;
+}
+html.cinematic-intro.cinematic-revealing body.auth-shell :is(.college-header, .page-heading, .login-story, .login-panel, .page-footer) {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+}
+[data-theme="dark"].cinematic-intro:not(.cinematic-revealing) body.auth-shell {
+  background: #07020D;
+}
+[data-theme="ultra-dark"].cinematic-intro:not(.cinematic-revealing) body.auth-shell {
+  background: #05050A;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cinematic-intro-canvas,
+  .cinematic-stage {
+    display: none !important;
   }
 }

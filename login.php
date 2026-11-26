@@ -31,7 +31,7 @@ try {
         session_regenerate_id(true);$_SESSION=['role'=>$role,'user_id'=>(string)$id,'username'=>$username,'last_activity'=>time(),'csrf'=>bin2hex(random_bytes(32))];go($role.'.php');
     }
 } catch(Throwable $ex) { $error=safe_error($ex); }
-page_start($action==='setup'?'Set up your workspace':'Bus attendance management');
+page_start($action==='setup'?'Set up your workspace':'Bus attendance management',null,'',$action!=='setup' && $error==='');
 ?>
 <section class="login-grid"><div class="login-story"><span class="brand-icon"><i class="bi bi-bus-front" aria-hidden="true"></i></span><h2 class="heading-3">A clear view of<br>every campus journey.</h2><p>Manage student transport and keep daily attendance in one place.</p><div class="story-item"><i class="bi bi-people" aria-hidden="true"></i><div><strong>One student directory</strong><p>Synchronize transport students from your campus records.</p></div></div><div class="story-item"><i class="bi bi-calendar-check" aria-hidden="true"></i><div><strong>Attendance by date</strong><p>Record, review and update each day with confidence.</p></div></div></div>
 <article class="panel login-panel"><div class="eyebrow">WELCOME TO BUS ATTENDANCE</div><h2 class="heading-5"><?=$action==='setup'?'Create the first admin':'Sign in'?></h2>
