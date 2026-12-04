@@ -85,7 +85,13 @@ class CloudSessionHandler implements SessionHandlerInterface, SessionUpdateTimes
 if(getenv('VERCEL')==='1')session_set_save_handler(new CloudSessionHandler(),true);
 session_name('bus_attendance_session');
 session_set_cookie_params(['httponly'=>true,'secure'=>getenv('VERCEL')==='1' || (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),'samesite'=>'Lax','path'=>'/']);
-session_start();
+try {
+    session_start();
+} catch (Throwable $ex) {
+    http_response_code(503);
+    header('Content-Type: text/plain; charset=UTF-8');
+    exit('Service unavailable: '.safe_error($ex));
+}
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
@@ -106,19 +112,23 @@ function db(bool $ERP = false): PDO {
     }
     $c = $ERP ? ERP_DB : APP_DB;
     $remote = !in_array($c['host'], ['127.0.0.1','localhost','::1'], true);
+    if ($remote && ($c['user'] === '' || $c['password'] === '')) throw new RuntimeException('TiDB credentials (TIDB_USER / TIDB_PASSWORD) are not configured in environment variables.');
     if ($ERP && $c['user'] === '') throw new RuntimeException('ERP credentials are not configured. Update config.php.');
+    $initAttr = defined('Pdo\\Mysql::ATTR_INIT_COMMAND') ? Pdo\Mysql::ATTR_INIT_COMMAND : PDO::MYSQL_ATTR_INIT_COMMAND;
     $options = [
         PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES=>true,
         PDO::ATTR_TIMEOUT=>5,
-        PDO::MYSQL_ATTR_INIT_COMMAND=>"SET time_zone = '+05:30'",
+        $initAttr=>"SET time_zone = '+05:30'",
     ];
     if ($remote) {
         if ($c['ssl_ca'] === '' || !is_file($c['ssl_ca'])) throw new RuntimeException('Configure a valid ERP TLS CA certificate in config.php. Remote MySQL access and verified TLS are required.');
+        $sslCaAttr = defined('Pdo\\Mysql::ATTR_SSL_CA') ? Pdo\Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA;
+        $sslVerifyAttr = defined('Pdo\\Mysql::ATTR_SSL_VERIFY_SERVER_CERT') ? Pdo\Mysql::ATTR_SSL_VERIFY_SERVER_CERT : PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT;
         $options[PDO::ATTR_PERSISTENT] = __DIR__.':'.$key;
-        $options[PDO::MYSQL_ATTR_SSL_CA] = $c['ssl_ca'];
-        $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
+        $options[$sslCaAttr] = $c['ssl_ca'];
+        $options[$sslVerifyAttr] = true;
     }
     try {
         $pdo = new PDO("mysql:host={$c['host']};port={$c['port']};dbname={$c['name']};charset=utf8mb4",$c['user'],$c['password'],$options);
