@@ -21,14 +21,18 @@ try {
             $year='c.'.$cy;$join=" LEFT JOIN $ct c ON c.$ci=s.cls_id";
         }
         $source=query($ERP,"SELECT s.stu_id,s.stu_regno,s.stu_fname,s.stu_lname,s.stu_dept,$year AS academic_year FROM erp_student s $join WHERE s.stu_transport=?",['yes']);
-        $local->beginTransaction();$count=0;
+        $batch=[];
+        while($s=$source->fetch()) {
+            if(trim((string)$s['stu_id'])==='') throw new RuntimeException('A ERP student has an empty ID. Synchronization was rolled back.');
+            $yr=academic_year($s['academic_year']);
+            $batch[]=['student_id'=>(string)$s['stu_id'],'reg_no'=>(string)$s['stu_regno'],'student_name'=>trim($s['stu_fname'].' '.$s['stu_lname']),'year'=>$yr,'dept'=>student_department((string)$s['stu_regno'],$yr),'bus_no'=>null,'drop_point'=>null,'drop_point_status'=>'Inactive','bus_status'=>'Inactive'];
+        }
+        $local->beginTransaction();
         try {
-            while($s=$source->fetch()) {
-                if(trim((string)$s['stu_id'])==='') throw new RuntimeException('A ERP student has an empty ID. Synchronization was rolled back.');
-                store_put($local,'students',['student_id'=>(string)$s['stu_id'],'reg_no'=>(string)$s['stu_regno'],'student_name'=>trim($s['stu_fname'].' '.$s['stu_lname']),'year'=>academic_year($s['academic_year']),'dept'=>student_department((string)$s['stu_regno'],academic_year($s['academic_year'])),'bus_no'=>null,'drop_point'=>null,'drop_point_status'=>'Inactive','bus_status'=>'Inactive'],['reg_no','student_name','year','dept']);$count++;
-            }
+            store_put_batch($local,'students',$batch,['reg_no','student_name','year','dept']);
             $local->commit();
         } catch(Throwable $ex) { $local->rollBack();throw $ex; }
+        $count=count($batch);
         $_SESSION['sync_count']=$count;flash("Synchronized $count eligible students. Existing transport assignments were preserved.");go('admin.php?action=students');
     }
     if($action==='inspect') {
@@ -59,9 +63,11 @@ try {
             if($original==='') store_put($local,'buses',['bus_no'=>$bus,'driver_name'=>$driver,'driver_phone'=>$phone]);
             else { validate_bus($local,$original);store_update($local,'buses',['bus_no'=>$bus],['driver_name'=>$driver,'driver_phone'=>$phone]); }
             store_delete($local,'bus_drop_points','bus_no',$bus);
-            foreach($clean as $i=>$point)store_put($local,'bus_drop_points',['bus_no'=>$bus,'position'=>$i+1,'drop_point'=>$point]);
+            $dropRows=[];foreach($clean as $i=>$point)$dropRows[]=['bus_no'=>$bus,'position'=>$i+1,'drop_point'=>$point];
+            store_put_batch($local,'bus_drop_points',$dropRows);
             foreach(query($local,'SELECT faculty_id FROM faculty_access WHERE bus_no=?',[$bus])->fetchAll(PDO::FETCH_COLUMN) as $fid)store_update($local,'faculty_access',['faculty_id'=>$fid],['bus_no'=>null]);
-            foreach($selected as $staffId)store_put($local,'faculty_access',['faculty_id'=>$staffId,'access_enabled'=>1,'bus_no'=>$bus],['bus_no']);
+            $staffRows=[];foreach($selected as $staffId)$staffRows[]=['faculty_id'=>$staffId,'access_enabled'=>1,'bus_no'=>$bus];
+            store_put_batch($local,'faculty_access',$staffRows,['bus_no']);
             $local->commit();
         } catch(Throwable $ex) { $local->rollBack();throw $ex; }
         flash('Bus, driver, drop points and staff in charge saved.');go($card ? $cardReturn : 'admin.php?action=add_bus');
@@ -124,17 +130,29 @@ try {
             'Absent'=>'?'.http_build_query(array_merge($reportBase,['status'=>'Absent'])).'#daily-report',
         ];
         $activeReportCard=in_array($reportFilters['status']??'',['Present','Absent'],true)?$reportFilters['status']:null;
-        $counts=query($local,"SELECT SUM($presentExpr) AS present,SUM($absentExpr) AS absent FROM attendance a JOIN students s ON s.student_id=a.student_id WHERE a.attendance_date=? AND $where",array_merge([$date],$params))->fetch();stats(['Present'=>$counts['present']??0,'Absent'=>$counts['absent']??0,'Report date'=>display_date($date)],$reportCardLinks,$activeReportCard);
+        $counts=query($local,"SELECT COUNT(*) total,SUM($presentExpr) AS present,SUM($absentExpr) AS absent FROM attendance a JOIN students s ON s.student_id=a.student_id WHERE a.attendance_date=? AND $where",array_merge([$date],$params))->fetch();stats(['Present'=>$counts['present']??0,'Absent'=>$counts['absent']??0,'Report date'=>display_date($date)],$reportCardLinks,$activeReportCard);
         $reportOptions=query($local,'SELECT DISTINCT bus_no,dept,year FROM students')->fetchAll();
-        $total=(int)query($local,"SELECT COUNT(*) FROM attendance a JOIN students s ON s.student_id=a.student_id WHERE a.attendance_date=? AND $where",array_merge([$date],$params))->fetchColumn();$page=max(1,min((int)($_GET['page']??1),max(1,(int)ceil($total/25))));$offset=($page-1)*25;
-        $rows=query($local,"SELECT s.*,a.attendance_status,a.staff_user_id,a.attendance_session,a.evening_status,a.evening_staff_user_id FROM attendance a JOIN students s ON s.student_id=a.student_id WHERE a.attendance_date=? AND $where ORDER BY s.student_name,s.student_id LIMIT 25 OFFSET $offset",array_merge([$date],$params))->fetchAll();
+        $total=(int)($counts['total']??0);$page=max(1,min((int)($_GET['page']??1),max(1,(int)ceil($total/25))));$offset=($page-1)*25;
+        $rows=report_staff_names(query($local,"SELECT s.*,a.attendance_status,a.staff_user_id,a.attendance_session,a.evening_status,a.evening_staff_user_id FROM attendance a JOIN students s ON s.student_id=a.student_id WHERE a.attendance_date=? AND $where ORDER BY s.student_name,s.student_id LIMIT 25 OFFSET $offset",array_merge([$date],$params))->fetchAll());
         $recordedByNames=[];
-        $staffIds=array_values(array_unique(array_filter(array_merge(array_column($rows,'staff_user_id'),array_column($rows,'evening_staff_user_id')))));
-        if($staffIds){$placeholders=implode(',',array_fill(0,count($staffIds),'?'));foreach(query(db(true),"SELECT f_id,f_fname,f_lname FROM erp_faculty WHERE f_id IN ($placeholders)",$staffIds)->fetchAll() as $faculty){$recordedByNames[(string)$faculty['f_id']]=trim(($faculty['f_fname']??'').' '.($faculty['f_lname']??''));}}
+        foreach($rows as $r){if(!empty($r['staff_user_id']))$recordedByNames[(string)$r['staff_user_id']]=$r['staff_name'];if(!empty($r['evening_staff_user_id']))$recordedByNames[(string)$r['evening_staff_user_id']]=$r['evening_staff_name'];}
         ?>
         <section class="panel" id="daily-report" tabindex="-1"><div class="section-title"><h2 class="heading-5">Daily attendance report</h2><div class="report-downloads"><button type="button" id="download-report-pdf" class="btn btn-primary" data-url="?<?=e(http_build_query(array_merge($reportFilters,['action'=>'pdf_data','date'=>$date,'q'=>$search])))?>"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</button><button type="button" id="download-report-word" class="btn btn-outline-secondary" data-url="?<?=e(http_build_query(array_merge($reportFilters,['action'=>'pdf_data','date'=>$date,'q'=>$search])))?>"><i class="bi bi-file-earmark-word" aria-hidden="true"></i> Download Word</button></div></div><p id="pdf-feedback" role="status" class="caption-2"></p><form class="toolbar auto-filter" method="get"><input type="hidden" name="action" value="reports"><?php attendance_period_field(true);?><label>Date<input class="form-control" type="date" name="date" value="<?=e($date)?>" min="2000-01-01" max="<?=date('Y-m-d')?>"></label><label class="search-field">Search students<input class="form-control" name="q" value="<?=e($search)?>" placeholder="Name or register number"></label><?php foreach(['bus_no'=>'Bus','dept'=>'Department','year'=>'Year','status'=>'Attendance'] as $key=>$label):$options=$key==='status'?['Present','Absent']:array_values(array_unique(array_filter(array_column($reportOptions,$key),fn($v)=>$v!==null && $v!=='')));sort($options);?><label><?=e($label)?><select name="<?=e($key)?>" class="form-select"><option value="">All</option><?php foreach($options as $option):?><option value="<?=e($option)?>" <?=($reportFilters[$key]??'')===(string)$option?'selected':''?>><?=e($option)?></option><?php endforeach;?></select></label><?php endforeach;?></form><div class="table-responsive"><table class="table report-table"><thead><tr><th>Student</th><th>Register number</th><th>Bus / drop point</th><?php if(attendance_period()==='All'):?><th>Morning / Evening</th><?php else:?><th>Session</th><th>Status</th><?php endif;?><th>Recorded by</th></tr></thead><tbody><?php foreach($rows as $r):?><tr><td><strong><?=e($r['student_name'])?></strong><small><?=e($r['dept']?:'Unassigned')?></small></td><td><?=e($r['reg_no'])?></td><td><?=e($r['bus_no']?:'Unassigned')?><small><?=e($r['drop_point']?:'Unassigned')?></small></td><?php if(attendance_period()==='All'):?><td><?=badge($r['attendance_status'])?> / <?=badge($r['evening_status'])?></td><?php else:?><td><?=e($r['attendance_session'])?></td><td><?=badge($r['attendance_status'])?></td><?php endif;?><td><?=e(($recordedByNames[(string)$r['staff_user_id']]??'')?:'Not recorded')?><?php if(attendance_period()==='All' && !empty($r['evening_staff_user_id']) && $r['evening_staff_user_id']!==$r['staff_user_id']):?><small>Evening: <?=e($recordedByNames[(string)$r['evening_staff_user_id']]??'Unknown staff')?></small><?php endif;?></td></tr><?php endforeach;?></tbody></table></div><?php if(!$rows)echo '<div class="empty-state"><i class="bi bi-calendar2-check"></i><h3 class="heading-6">No attendance records</h3><p>Choose another date or ask staff to mark attendance.</p></div>';pager($total,$page,array_merge($reportFilters,['action'=>'reports','date'=>$date,'q'=>$search]));?><div class="report-bottom-actions"><button type="button" class="btn btn-primary download-pdf-bottom"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</button></div></section>
     <?php } else {
-        $summary=query($local,"SELECT COUNT(*) total,COUNT(DISTINCT CASE WHEN bus_status='Active' THEN NULLIF(bus_no,'') END) active_buses,COUNT(DISTINCT CASE WHEN bus_status='Inactive' THEN NULLIF(bus_no,'') END) inactive_buses,COUNT(DISTINCT CASE WHEN bus_status='Active' THEN NULLIF(TRIM(drop_point),'') END) active_drops FROM students")->fetch();
+        $appData=app_records($local,['students','buses','bus_drop_points']);
+        $allStudents=$appData['students'];
+        $activeBuses=[];$inactiveBuses=[];$activeDrops=[];
+        foreach($allStudents as $s){
+            $busVal=trim((string)($s['bus_no']??''));
+            if(($s['bus_status']??'')==='Active'){
+                if($busVal!=='')$activeBuses[$busVal]=true;
+                $dropVal=trim((string)($s['drop_point']??''));
+                if($dropVal!=='')$activeDrops[$dropVal]=true;
+            }elseif(($s['bus_status']??'')==='Inactive' && $busVal!==''){
+                $inactiveBuses[$busVal]=true;
+            }
+        }
+        $summary=['total'=>count($allStudents),'active_buses'=>count($activeBuses),'inactive_buses'=>count($inactiveBuses),'active_drops'=>count($activeDrops)];
         $assignment = $card && $card !== 'total' && is_string($_GET['assignment'] ?? null) ? $_GET['assignment'] : '';
         if ($action === 'dashboard' || ($card && $origin === 'dashboard')): ?>
         <section class="stats" id="admin-summary" aria-label="Transport summary">
@@ -145,39 +163,53 @@ try {
         <?php endforeach; ?></section>
         <?php endif;
         if ($card && $card !== 'total' && $assignment === '') {
-            admin_transport_list($local, $card, $cardLabels[$card], $cardContext);
+            admin_transport_list($appData, $card, $cardLabels[$card], $cardContext);
         } else {
-        $buses=bus_options($local);$routePoints=[];foreach(query($local,'SELECT bus_no,drop_point FROM bus_drop_points ORDER BY bus_no,position')->fetchAll() as $stop)$routePoints[$stop['bus_no']][]=$stop['drop_point'];
+        $buses=array_values(array_unique(array_filter(array_column($appData['buses'],'bus_no'),fn($v)=>$v!==null&&$v!=='')));
+        sort($buses,SORT_STRING);
+        $dropRows=$appData['bus_drop_points'];
+        usort($dropRows,fn($a,$b)=>strcmp((string)($a['bus_no']??''),(string)($b['bus_no']??''))?:((int)($a['position']??0)<=>(int)($b['position']??0)));
+        $routePoints=[];foreach($dropRows as $stop)$routePoints[$stop['bus_no']][]=$stop['drop_point'];
         $search=$search??'';
-        $filters=[];$filterOptions=[];
-        $optionRows=query($local,'SELECT DISTINCT year,dept,bus_no FROM students')->fetchAll();
-        $conditions=['(s.student_name LIKE ? OR s.reg_no LIKE ?)'];
-        $params=['%'.$search.'%','%'.$search.'%'];
+        $filters=[];$filterOptions=['year'=>[],'dept'=>[],'bus_no'=>[]];
+        foreach($allStudents as $s){
+            foreach(['year','dept','bus_no'] as $field){
+                $v=$s[$field]??null;
+                if($v!==null && $v!=='')$filterOptions[$field][(string)$v]=true;
+            }
+        }
         foreach(['year'=>'Year','dept'=>'Department','bus_no'=>'Bus'] as $field=>$label) {
             $value=$_GET[$field]??'';
             if(!is_string($value)||strlen($value)>150) throw new RuntimeException('Invalid student filter.');
             $filters[$field]=$value;
-            // Column names come only from the fixed list above; values are bound.
-            $filterOptions[$field]=array_values(array_unique(array_filter(array_column($optionRows,$field),fn($v)=>$v!==null && $v!==''))); sort($filterOptions[$field],SORT_STRING);
-            if($value==='unassigned') $conditions[]="(s.$field IS NULL OR s.$field='')";
-            elseif($value!=='') {
-                if(strncmp($value,'value:',6)!==0) throw new RuntimeException('Invalid student filter.');
-                $conditions[]="s.$field=?";$params[]=substr($value,6);
-            }
+            $filterOptions[$field]=array_keys($filterOptions[$field]);
+            sort($filterOptions[$field],SORT_STRING);
+            if($value!=='' && $value!=='unassigned' && strncmp($value,'value:',6)!==0) throw new RuntimeException('Invalid student filter.');
         }
         $directoryContext = $cardContext;
-        if ($assignment !== '') {
-            $directoryContext['assignment'] = $assignment;
-            $conditions[] = "s.bus_status=?";
-            $params[] = $card === 'inactive_buses' ? 'Inactive' : 'Active';
-            $conditions[] = $card === 'active_drops' ? 'TRIM(s.drop_point)=?' : 's.bus_no=?';
-            $params[] = $assignment;
-        }
+        if ($assignment !== '') $directoryContext['assignment'] = $assignment;
         $filtered=$search!=='' || count(array_filter($filters,fn($value)=>$value!==''))>0;
-        $studentWhere=implode(' AND ',$conditions);
-        $total=($filtered || $assignment !== '') ? (int)query($local,"SELECT COUNT(*) FROM students s WHERE $studentWhere",$params)->fetchColumn() : (int)$summary['total'];
+        $matching=[];
+        $targetStatus=$card==='inactive_buses'?'Inactive':'Active';
+        foreach($allStudents as $s){
+            if($search!=='' && stripos((string)($s['student_name']??''),$search)===false && stripos((string)($s['reg_no']??''),$search)===false) continue;
+            $ok=true;
+            foreach($filters as $field=>$value){
+                if($value==='unassigned'){if(($s[$field]??null)!==null && $s[$field]!==''){$ok=false;break;}}
+                elseif($value!==''){if((string)($s[$field]??'')!==substr($value,6)){$ok=false;break;}}
+            }
+            if(!$ok) continue;
+            if($assignment!==''){
+                if(($s['bus_status']??'')!==$targetStatus) continue;
+                $cmp=$card==='active_drops'?trim((string)($s['drop_point']??'')):(string)($s['bus_no']??'');
+                if($cmp!==$assignment) continue;
+            }
+            $matching[]=$s;
+        }
+        usort($matching,fn($a,$b)=>strcasecmp((string)($a['student_name']??''),(string)($b['student_name']??''))?:strcmp((string)($a['student_id']??''),(string)($b['student_id']??'')));
+        $total=count($matching);
         $page=max(1,min((int)($_GET['page']??1),max(1,(int)ceil($total/25))));$offset=($page-1)*25;
-        $rows=query($local,"SELECT * FROM students s WHERE $studentWhere ORDER BY s.student_name,s.student_id LIMIT 25 OFFSET $offset",$params)->fetchAll();
+        $rows=array_slice($matching,$offset,25);
         $compactDashboardDirectory=($action==='dashboard' && !$card); ?>
         <?php if($compactDashboardDirectory): ?>
         <section class="panel dashboard-directory-mobile" aria-label="Student Directory"><h2 class="heading-5">Student Directory</h2><a class="btn btn-primary btn-sm" href="admin.php?action=students">View</a></section>
@@ -205,21 +237,44 @@ try {
 page_end(in_array($action,['reports','export'],true));
 
 
-function admin_transport_list(PDO $local, string $card, string $title, array $context): void {
+function admin_transport_list(array $appData, string $card, string $title, array $context): void {
     $drops = $card === 'active_drops';
     $status = $card === 'inactive_buses' ? 'Inactive' : 'Active';
-    if ($drops) {
-        $sql = "SELECT TRIM(s.drop_point) item, COUNT(*) students,
-                       COUNT(DISTINCT NULLIF(s.bus_no,'')) bus_count
-                FROM students s WHERE s.bus_status=? AND NULLIF(TRIM(s.drop_point),'') IS NOT NULL
-                GROUP BY TRIM(s.drop_point) ORDER BY item";
-    } else {
-        $sql = "SELECT s.bus_no item, b.bus_no registered_bus, b.driver_name, b.driver_phone, COUNT(*) students
-                FROM students s LEFT JOIN buses b ON b.bus_no=s.bus_no
-                WHERE s.bus_status=? AND NULLIF(s.bus_no,'') IS NOT NULL
-                GROUP BY s.bus_no,b.bus_no,b.driver_name,b.driver_phone ORDER BY s.bus_no";
+    $busMap = [];
+    foreach ($appData['buses'] as $b) {
+        if (!empty($b['bus_no'])) $busMap[$b['bus_no']] = $b;
     }
-    $rows = query($local, $sql, [$status])->fetchAll();
+    $groups = [];
+    foreach ($appData['students'] as $s) {
+        if (($s['bus_status'] ?? '') !== $status) continue;
+        if ($drops) {
+            $item = trim((string)($s['drop_point'] ?? ''));
+            if ($item === '') continue;
+            if (!isset($groups[$item])) $groups[$item] = ['item' => $item, 'students' => 0, 'buses' => []];
+            $groups[$item]['students']++;
+            $busNo = (string)($s['bus_no'] ?? '');
+            if ($busNo !== '') $groups[$item]['buses'][$busNo] = true;
+        } else {
+            $item = (string)($s['bus_no'] ?? '');
+            if ($item === '') continue;
+            if (!isset($groups[$item])) {
+                $b = $busMap[$item] ?? null;
+                $groups[$item] = [
+                    'item' => $item,
+                    'registered_bus' => $b['bus_no'] ?? null,
+                    'driver_name' => $b['driver_name'] ?? null,
+                    'driver_phone' => $b['driver_phone'] ?? null,
+                    'students' => 0,
+                ];
+            }
+            $groups[$item]['students']++;
+        }
+    }
+    ksort($groups, SORT_STRING);
+    $rows = array_values(array_map(function ($g) use ($drops) {
+        if ($drops) $g['bus_count'] = count($g['buses']);
+        return $g;
+    }, $groups));
     ?>
     <section class="panel admin-card-list" id="admin-card-list" tabindex="-1" aria-labelledby="admin-card-heading">
         <div class="section-title"><h2 class="heading-5" id="admin-card-heading"><?=e($title)?></h2>
@@ -267,12 +322,23 @@ function render_faculty_management(PDO $local): void {
 
 function render_bus_management(PDO $local, array $cardContext): void {
     $edit=is_string($_GET['bus']??null)?$_GET['bus']:'';
-    $bus=$edit!==''?query($local,'SELECT * FROM buses WHERE bus_no=?',[$edit])->fetch():false;
+    $appData=app_records($local,['buses','bus_drop_points','faculty_access']);
+    $busMap=[];foreach($appData['buses'] as $row)$busMap[(string)$row['bus_no']]=$row;
+    $dropsByBus=[];
+    $dropRows=$appData['bus_drop_points'];
+    usort($dropRows,fn($a,$b)=>strcmp((string)($a['bus_no']??''),(string)($b['bus_no']??''))?:((int)($a['position']??0)<=>(int)($b['position']??0)));
+    foreach($dropRows as $row)$dropsByBus[(string)$row['bus_no']][]=$row['drop_point'];
+    $staffByBus=[];
+    foreach($appData['faculty_access'] as $row){if(!empty($row['bus_no']))$staffByBus[(string)$row['bus_no']][]=(string)$row['faculty_id'];}
+    foreach($staffByBus as &$ids)sort($ids,SORT_STRING);unset($ids);
+
+    $bus=$edit!==''?($busMap[$edit]??false):false;
     if($edit!=='' && !$bus) throw new RuntimeException('Bus not found.');
-    $points=$bus?query($local,'SELECT drop_point FROM bus_drop_points WHERE bus_no=? ORDER BY position',[$edit])->fetchAll(PDO::FETCH_COLUMN):[];
+    $points=$bus?($dropsByBus[$edit]??[]):[];
     if($_SERVER['REQUEST_METHOD']==='POST') { $bus=['bus_no'=>is_string($_POST['bus_no']??null)?$_POST['bus_no']:'','driver_name'=>is_string($_POST['driver_name']??null)?$_POST['driver_name']:'','driver_phone'=>is_string($_POST['driver_phone']??null)?$_POST['driver_phone']:''];$edit=is_string($_POST['original_bus']??null)?$_POST['original_bus']:'';$points=is_array($_POST['drop_points']??null)?array_values(array_filter($_POST['drop_points'],'is_string')):[]; }
     $faculty=db(true)->query('SELECT f_id,f_fname,f_lname FROM erp_faculty ORDER BY f_fname,f_lname,f_id')->fetchAll();
-    $selectedStaff=$edit!==''?query($local,'SELECT faculty_id FROM faculty_access WHERE bus_no=? ORDER BY faculty_id',[$edit])->fetchAll(PDO::FETCH_COLUMN):[];
+    $names=[];foreach($faculty as $f)$names[$f['f_id']]=trim($f['f_fname'].' '.$f['f_lname']);
+    $selectedStaff=$edit!==''?($staffByBus[$edit]??[]):[];
     if($_SERVER['REQUEST_METHOD']==='POST')$selectedStaff=is_array($_POST['staff_ids']??null)?array_values(array_filter($_POST['staff_ids'],'is_string')):[];
     $points=array_slice($points?:[''],0,20);$selectedStaff=$selectedStaff?:[''];
     ?><section class="panel"><h2 class="heading-5"><?=$edit!==''?'Edit bus details':'Add a bus'?></h2><form method="post" action="?<?=e(http_build_query(['action'=>'add_bus']+$cardContext))?>"><?php csrf_field();?><input type="hidden" name="original_bus" value="<?=e($edit)?>">
@@ -283,6 +349,6 @@ function render_bus_management(PDO $local, array $cardContext): void {
     <div id="staff-incharge-list" class="repeat-list" data-max="<?=max(1,count($faculty))?>"><?php foreach($selectedStaff as $i=>$staffId):?><div class="repeat-row"><label><span class="row-label">Staff in charge <?=$i+1?></span><select class="form-select" name="staff_ids[]"><option value="">Select faculty</option><?php foreach($faculty as $f):?><option value="<?=e($f['f_id'])?>" <?=$staffId===$f['f_id']?'selected':''?>><?=e(trim($f['f_fname'].' '.$f['f_lname']).' ('.$f['f_id'].')')?></option><?php endforeach;?></select></label><button type="button" class="btn btn-outline-secondary remove-row">Remove</button></div><?php endforeach;?></div><button type="button" class="btn btn-outline-secondary mt-3 add-row" data-list="staff-incharge-list">Add another staff member</button>
     <div class="toolbar mt-4"><button class="btn btn-primary">Save bus</button><?php if($edit!==''):?><a class="btn btn-outline-secondary" href="<?=e($cardContext ? '?'.http_build_query(['action'=>$cardContext['origin']]+$cardContext).'#admin-card-list' : 'admin.php?action=add_bus')?>">Cancel editing</a><?php endif;?></div></form></section>
     <section class="panel"><h2 class="heading-5">Bus directory</h2>
-    <?php $names=[];foreach(db(true)->query('SELECT f_id,f_fname,f_lname FROM erp_faculty')->fetchAll() as $f)$names[$f['f_id']]=trim($f['f_fname'].' '.$f['f_lname']);$buses=query($local,'SELECT * FROM buses ORDER BY bus_no')->fetchAll(); ?>
-    <div class="table-responsive"><table class="table bus-directory-table"><thead><tr><th>Bus</th><th>Driver</th><th>Phone</th><th>Drop points</th><th>Staff in charge</th><th>Action</th></tr></thead><tbody><?php foreach($buses as $b):$drops=query($local,'SELECT drop_point FROM bus_drop_points WHERE bus_no=? ORDER BY position',[$b['bus_no']])->fetchAll(PDO::FETCH_COLUMN);$staff=query($local,'SELECT faculty_id FROM faculty_access WHERE bus_no=?',[$b['bus_no']])->fetchAll(PDO::FETCH_COLUMN);?><tr><td><?=e($b['bus_no'])?></td><td><?=e($b['driver_name']?:'Not entered')?></td><td><?php if(trim((string)$b['driver_phone'])!==''):?><a href="tel:<?=e(preg_replace('/[^+0-9]/','',$b['driver_phone']))?>" aria-label="Call <?=e($b['driver_name']?:'driver')?>"><?=e($b['driver_phone'])?></a><?php else:?>Not entered<?php endif;?></td><td><?=e(implode(' → ',$drops)?:'Not entered')?></td><td><?=e(implode(', ',array_map(fn($id)=>($names[$id]??'Faculty').' ('.$id.')',$staff))?:'Unassigned')?></td><td><a class="btn btn-outline-secondary btn-sm" href="admin.php?<?=e(http_build_query(['action'=>'add_bus','bus'=>$b['bus_no']]))?>">Edit</a></td></tr><?php endforeach;?></tbody></table></div><?php if(!$buses):?><p class="empty-state">No buses yet. Add your first bus above.</p><?php endif;?></section><?php
+    <?php $buses=$appData['buses'];usort($buses,fn($a,$b)=>strcmp((string)($a['bus_no']??''),(string)($b['bus_no']??''))); ?>
+    <div class="table-responsive"><table class="table bus-directory-table"><thead><tr><th>Bus</th><th>Driver</th><th>Phone</th><th>Drop points</th><th>Staff in charge</th><th>Action</th></tr></thead><tbody><?php foreach($buses as $b):$drops=$dropsByBus[(string)$b['bus_no']]??[];$staff=$staffByBus[(string)$b['bus_no']]??[];?><tr><td><?=e($b['bus_no'])?></td><td><?=e($b['driver_name']?:'Not entered')?></td><td><?php if(trim((string)$b['driver_phone'])!==''):?><a href="tel:<?=e(preg_replace('/[^+0-9]/','',$b['driver_phone']))?>" aria-label="Call <?=e($b['driver_name']?:'driver')?>"><?=e($b['driver_phone'])?></a><?php else:?>Not entered<?php endif;?></td><td><?=e(implode(' → ',$drops)?:'Not entered')?></td><td><?=e(implode(', ',array_map(fn($id)=>($names[$id]??'Faculty').' ('.$id.')',$staff))?:'Unassigned')?></td><td><a class="btn btn-outline-secondary btn-sm" href="admin.php?<?=e(http_build_query(['action'=>'add_bus','bus'=>$b['bus_no']]))?>">Edit</a></td></tr><?php endforeach;?></tbody></table></div><?php if(!$buses):?><p class="empty-state">No buses yet. Add your first bus above.</p><?php endif;?></section><?php
 }

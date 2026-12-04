@@ -33,8 +33,9 @@ try {
         if(!in_array($status,['Present','Absent'],true)) throw new RuntimeException('Choose Present or Absent.');
         $local->beginTransaction();
         try {
-            $student=query($local,"SELECT student_id FROM students WHERE student_id=? AND bus_no=? AND bus_status='Active' AND NULLIF(TRIM(drop_point),'') IS NOT NULL FOR UPDATE",[$id,$staffBus])->fetch();
-            if(!$student) throw new RuntimeException('This student is not eligible for attendance on your assigned bus.');
+            $studentPayload=raw_query($local,"SELECT payload FROM Attence WHERE record_type='students' AND record_key=? FOR UPDATE",[record_key('students',['student_id'=>$id])])->fetchColumn();
+            $student=$studentPayload?json_decode($studentPayload,true,512,JSON_THROW_ON_ERROR):null;
+            if(!$student || ($student['bus_no']??null)!==$staffBus || ($student['bus_status']??'')!=='Active' || trim((string)($student['drop_point']??''))==='') throw new RuntimeException('This student is not eligible for attendance on your assigned bus.');
             $existing=raw_query($local,"SELECT payload FROM Attence WHERE record_type='attendance' AND record_key=?",[record_key('attendance',['student_id'=>$id,'attendance_date'=>$date])])->fetchColumn();
             $record=$existing?json_decode($existing,true,512,JSON_THROW_ON_ERROR):['student_id'=>$id,'attendance_date'=>$date,'attendance_status'=>null,'staff_user_id'=>null];
             if(attendance_period()==='Morning'){$record['attendance_status']=$status;$record['staff_user_id']=$_SESSION['user_id'];if(empty($record['evening_manual'])){$record['evening_status']=evening_attendance_open($date)?$status:null;$record['evening_staff_user_id']=evening_attendance_open($date)?$_SESSION['user_id']:null;$record['evening_manual']=false;}}
@@ -55,9 +56,15 @@ $history=$action==='history';page_start($history?'Your attendance history':($act
 if($error) echo '<div class="alert alert-danger" role="alert">'.e($error).'</div>';
 try {
     $local=db();
-    $assigned=query($local,'SELECT b.* FROM faculty_access f JOIN buses b ON b.bus_no=f.bus_no WHERE f.faculty_id=?',[$_SESSION['user_id']])->fetch();
-    if($assigned && $action==='dashboard') {
-        $stops=query($local,'SELECT drop_point FROM bus_drop_points WHERE bus_no=? ORDER BY position',[$assigned['bus_no']])->fetchAll(PDO::FETCH_COLUMN);
+    $staffMeta=app_records($local,$dashboard?['faculty_access','buses','bus_drop_points']:['faculty_access','buses']);
+    $assignedBusNo=null;
+    foreach($staffMeta['faculty_access'] as $fa){if((string)($fa['faculty_id']??'')===(string)$_SESSION['user_id']){$assignedBusNo=$fa['bus_no']??null;break;}}
+    $assigned=null;
+    if($assignedBusNo){foreach($staffMeta['buses'] as $b){if((string)($b['bus_no']??'')===(string)$assignedBusNo){$assigned=$b;break;}}}
+    if($assigned && $dashboard) {
+        $dropRows=array_values(array_filter($staffMeta['bus_drop_points'],fn($d)=>(string)($d['bus_no']??'')===(string)$assigned['bus_no']));
+        usort($dropRows,fn($a,$b)=>((int)($a['position']??0)<=>(int)($b['position']??0)));
+        $stops=array_column($dropRows,'drop_point');
         echo '<section class="panel"><h2 class="heading-5">Bus no: '.e($assigned['bus_no']).'</h2><p><strong>Driver:</strong> '.e($assigned['driver_name']?:'Not entered').' · <strong>Phone:</strong> '.($assigned['driver_phone']?'<a href="tel:'.e(preg_replace('/[^+0-9]/','',$assigned['driver_phone'])).'" aria-label="Call driver">'.e($assigned['driver_phone']).'</a>':'Not entered').'</p><h3 class="heading-6">Drop points</h3><p>'.e(implode(' → ',$stops)?:'No drop points entered yet.').'</p></section>';
     }
     $staffBus=$assigned['bus_no']??null;
@@ -95,7 +102,7 @@ try {
             $params[] = $categories[$category];
         }
     }
-    $total=(int)query($local,"SELECT COUNT(*) $from WHERE $where",$params)->fetchColumn();$page=max(1,min((int)($_GET['page']??1),max(1,(int)ceil($total/25))));$offset=($page-1)*25;
+    $total=$dashboard?(int)($summary[$category??'eligible']??0):(int)query($local,"SELECT COUNT(*) $from WHERE $where",$params)->fetchColumn();$page=max(1,min((int)($_GET['page']??1),max(1,(int)ceil($total/25))));$offset=($page-1)*25;
     $rows=query($local,"SELECT s.*,a.attendance_status,a.attendance_session,a.evening_status $from WHERE $where ORDER BY s.student_name,s.student_id LIMIT 25 OFFSET $offset",$params)->fetchAll();
 ?>
 <section class="panel<?=!$dashboard?' attendance-page-panel':''?>" <?=$category ? 'id="category-list" tabindex="-1" aria-labelledby="category-title"' : ''?>><div class="section-title"><div><h2 class="heading-5" <?=$category ? 'id="category-title"' : ''?>><?=$category ? e($categories[$category]) : ($history?'Student attendance report':'Student attendance')?></h2><p class="caption-2"><?=$history?'Review saved attendance for students on your assigned bus.':'Select Morning or Evening. Morning automatically fills Evening unless Evening was edited separately.'?></p></div><?php if($category):?><a class="btn btn-outline-secondary" href="?<?=e(http_build_query($context))?>#attendance-summary">Close list</a><?php endif;?><?php if($history):?><div class="report-downloads"><button type="button" id="download-report-pdf" class="btn btn-primary" data-url="?<?=e(http_build_query(array_merge(array_intersect_key($_GET,array_flip(['date','q','dept','year','status','period'])),['action'=>'pdf_data'])))?>"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</button><button type="button" id="download-report-word" class="btn btn-outline-secondary" data-url="?<?=e(http_build_query(array_merge(array_intersect_key($_GET,array_flip(['date','q','dept','year','status','period'])),['action'=>'pdf_data'])))?>"><i class="bi bi-file-earmark-word" aria-hidden="true"></i> Download Word</button></div><?php else:?><span class="status pending"><?=e(display_date($date))?></span><?php endif;?></div><p id="pdf-feedback" role="status" class="caption-2"></p><form class="toolbar auto-filter" method="get"><input type="hidden" name="action" value="<?=$dashboard?'dashboard':($history?'history':'attendance')?>"><?php if($category):?><input type="hidden" name="category" value="<?=e($category)?>"><?php endif;?><?php attendance_period_field($history);?><label>Attendance date<input class="form-control" type="date" name="date" value="<?=e($date)?>" min="2000-01-01" max="<?=date('Y-m-d')?>" required></label><label class="search-field">Search students<input class="form-control" name="q" maxlength="100" placeholder="Name or register number" value="<?=e($search)?>"></label><?php foreach(['dept'=>'Department','year'=>'Year','status'=>'Attendance'] as $key=>$label): $options=$key==='status'?($history?['Present','Absent']:['Present','Absent','Not yet marked']):array_values(array_unique(array_filter(array_column($reportOptions,$key),fn($v)=>$v!==null && $v!=='')));sort($options);?><label><?=e($label)?><select class="form-select" name="<?=e($key)?>"><option value="">All</option><?php foreach($options as $option):?><option value="<?=e($option)?>" <?=($_GET[$key]??'')===(string)$option?'selected':''?>><?=e($option)?></option><?php endforeach;?></select></label><?php endforeach;?></form>

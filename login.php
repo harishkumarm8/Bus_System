@@ -22,7 +22,6 @@ try {
         } else {
             // Faculty ID-only access, explicitly requested for the local installation.
             $ERP=db(true);
-            require_columns($ERP,'erp_faculty',['f_id','f_fname','f_lname']);
             $rows=query($ERP,"SELECT f_id,f_fname,f_lname FROM erp_faculty WHERE f_id=? LIMIT 2",[$username])->fetchAll();
             if(count($rows)===1 && faculty_enabled((string)$rows[0]['f_id'])) $id=$rows[0]['f_id'];
         }

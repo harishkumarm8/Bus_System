@@ -29,8 +29,8 @@ define('TIDB_DB', [
     'password'=> (getenv('TIDB_PASSWORD')?: ''),
     'ssl_ca'  => __DIR__.'/certs/isrgrootx1.pem',
 ]);
-define('APP_DB', TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'erp')]);
-define('ERP_DB', TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'erp')]);
+define('APP_DB', TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'bus_system')]);
+define('ERP_DB', TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'bus_system')]);
 
 // Set a random 32+ character secret temporarily, create the admin, then clear it.
 define('SETUP_TOKEN', (getenv('SETUP_TOKEN') ?: ''));
@@ -55,18 +55,29 @@ if (!is_writable(ini_get('session.save_path') ?: '')) {
 }
 // Shared sessions survive cold starts and requests handled by different Vercel instances.
 class CloudSessionHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface {
+    private array $snapshot = [];
     private function key(string $id): string { return hash('sha256',$id); }
     public function open(string $path,string $name): bool { return true; }
     public function close(): bool { return true; }
     public function read(string $id): string|false {
         $row=raw_query(db(),"SELECT payload FROM Attence WHERE record_type='sessions' AND record_key=?",[$this->key($id)])->fetchColumn();
         if(!$row)return ''; $data=json_decode($row,true,512,JSON_THROW_ON_ERROR);
-        return ($data['expires']??0)>time()?(base64_decode($data['data'],true)?:''):'';
+        $expires=(int)($data['expires']??0);
+        if($expires<=time())return '';
+        $decoded=base64_decode($data['data']??'',true)?: '';
+        $this->snapshot[$id]=['hash'=>hash('sha256',$decoded),'expires'=>$expires];
+        return $decoded;
     }
     public function write(string $id,string $data): bool {
-        raw_query(db(),"INSERT INTO Attence(record_type,record_key,payload) VALUES ('sessions',?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload)",[$this->key($id),json_encode(['data'=>base64_encode($data),'expires'=>time()+1800],JSON_THROW_ON_ERROR)]);return true;
+        $snap=$this->snapshot[$id]??null;
+        // Skip redundant DB write on read-only requests when session data is unchanged and TTL is still >25 min.
+        if($snap!==null && $snap['hash']===hash('sha256',$data) && $snap['expires']>time()+1500) return true;
+        $expires=time()+1800;
+        raw_query(db(),"INSERT INTO Attence(record_type,record_key,payload) VALUES ('sessions',?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload)",[$this->key($id),json_encode(['data'=>base64_encode($data),'expires'=>$expires],JSON_THROW_ON_ERROR)]);
+        $this->snapshot[$id]=['hash'=>hash('sha256',$data),'expires'=>$expires];
+        return true;
     }
-    public function destroy(string $id): bool { raw_query(db(),"DELETE FROM Attence WHERE record_type='sessions' AND record_key=?",[$this->key($id)]);return true; }
+    public function destroy(string $id): bool { unset($this->snapshot[$id]); raw_query(db(),"DELETE FROM Attence WHERE record_type='sessions' AND record_key=?",[$this->key($id)]);return true; }
     public function gc(int $max_lifetime): int|false { return raw_query(db(),"DELETE FROM Attence WHERE record_type='sessions' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.expires')) AS UNSIGNED) < ?",[time()])->rowCount(); }
     public function validateId(string $id): bool { return $this->read($id)!==''; }
     public function updateTimestamp(string $id,string $data): bool { return $this->write($id,$data); }
@@ -87,28 +98,34 @@ function db(bool $ERP = false): PDO {
     static $connections = [];
     $key = $ERP ? 'ERP' : 'app';
     if (isset($connections[$key])) return $connections[$key];
+    // Reuse the single TLS connection when application and ERP tables live in the same database.
+    if ($ERP && APP_DB === ERP_DB) {
+        $pdo = db(false);
+        $GLOBALS['erp_pdo'] = $pdo;
+        return $connections['ERP'] = $pdo;
+    }
     $c = $ERP ? ERP_DB : APP_DB;
     $remote = !in_array($c['host'], ['127.0.0.1','localhost','::1'], true);
     if ($ERP && $c['user'] === '') throw new RuntimeException('ERP credentials are not configured. Update config.php.');
-    $options = [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES=>true, PDO::ATTR_TIMEOUT=>5];
+    $options = [
+        PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES=>true,
+        PDO::ATTR_TIMEOUT=>5,
+        PDO::MYSQL_ATTR_INIT_COMMAND=>"SET time_zone = '+05:30'",
+    ];
     if ($remote) {
         if ($c['ssl_ca'] === '' || !is_file($c['ssl_ca'])) throw new RuntimeException('Configure a valid ERP TLS CA certificate in config.php. Remote MySQL access and verified TLS are required.');
-        // Keep application and read-only ERP work on separate worker-local connections.
         $options[PDO::ATTR_PERSISTENT] = __DIR__.':'.$key;
         $options[PDO::MYSQL_ATTR_SSL_CA] = $c['ssl_ca'];
         $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
     }
     try {
         $pdo = new PDO("mysql:host={$c['host']};port={$c['port']};dbname={$c['name']};charset=utf8mb4",$c['user'],$c['password'],$options);
-        if ($remote) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
-            $cipher = $pdo->query("SHOW STATUS LIKE 'Ssl_cipher'")->fetch();
-            if (empty($cipher['Value'])) throw new RuntimeException('ERP connection did not negotiate TLS.');
-        }
+        if ($remote && $pdo->inTransaction()) $pdo->rollBack();
         // TiDB does not enforce SESSION TRANSACTION READ ONLY; guard reference queries below.
         if($ERP) $GLOBALS['erp_pdo']=$pdo;
         else $GLOBALS['app_pdo']=$pdo;
-        $pdo->exec("SET time_zone = '+05:30'");
         return $connections[$key] = $pdo;
     } catch (PDOException $ex) {
         throw new RuntimeException($ERP ? 'TiDB reference connection unavailable. Check connectivity and ERP_DB configuration.' : 'TiDB application database unavailable. Check connectivity and APP_DB configuration. No local fallback is used.');
@@ -171,6 +188,46 @@ function store_put(PDO $pdo,string $type,array $row,?array $update=null): PDOSta
     }
     return raw_query($pdo,$sql,$params);
 }
+function store_put_batch(PDO $pdo,string $type,array $rows,?array $update=null,int $chunkSize=100): void {
+    if(!$rows) return;
+    $suffix='';
+    if($update!==null && $update!==[]) {
+        $parts=[];
+        foreach($update as $field) {
+            if(!preg_match('/^[a-z_]+$/D',$field)) throw new RuntimeException('Invalid record field.');
+            $parts[]="'$.".$field."',JSON_EXTRACT(VALUES(payload),'$.".$field."')";
+        }
+        $suffix=' ON DUPLICATE KEY UPDATE payload=JSON_SET(payload,'.implode(',',$parts).')';
+    }
+    foreach(array_chunk($rows,$chunkSize) as $chunk) {
+        $placeholders=[];$params=[];
+        foreach($chunk as $row) {
+            $placeholders[]='(?,?,?)';
+            $params[]=$type;
+            $params[]=record_key($type,$row);
+            $params[]=json_encode($row,JSON_THROW_ON_ERROR);
+        }
+        raw_query($pdo,'INSERT INTO Attence (record_type,record_key,payload) VALUES '.implode(',',$placeholders).$suffix,$params);
+    }
+}
+function app_records(PDO $pdo,array $types): array {
+    $types=array_values(array_unique($types));
+    $grouped=array_fill_keys($types,[]);
+    if(!$types) return $grouped;
+    $marks=implode(',',array_fill(0,count($types),'?'));
+    $rows=raw_query($pdo,"SELECT record_type,payload FROM Attence WHERE record_type IN ($marks)",$types)->fetchAll();
+    foreach($rows as $row) {
+        $type=$row['record_type'];
+        $item=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);
+        if(isset(APP_FIELDS[$type])) {
+            foreach(APP_FIELDS[$type] as $field) {
+                if(!array_key_exists($field,$item)) $item[$field]=null;
+            }
+        }
+        $grouped[$type][]=$item;
+    }
+    return $grouped;
+}
 function store_update(PDO $pdo,string $type,array $key,array $patch): PDOStatement {
     $parts=[];$params=[];foreach($patch as $field=>$value){$parts[]="'$.".$field."',CAST(? AS JSON)";$params[]=json_encode($value,JSON_THROW_ON_ERROR);}
     $params[]=$type;$params[]=record_key($type,$key);
@@ -185,24 +242,27 @@ function record_login_attempt(PDO $pdo,string $key): void {
     raw_query($pdo,"INSERT INTO Attence (record_type,record_key,payload) VALUES ('login_attempts',?,JSON_OBJECT('attempt_key',?,'attempts',1,'window_start',DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s'))) ON DUPLICATE KEY UPDATE payload=JSON_SET(payload,'$.attempts',IF($expired,1,CAST(($attempts) AS UNSIGNED)+1),'$.window_start',IF($expired,DATE_FORMAT(NOW(),'%Y-%m-%d %H:%i:%s'),($window)))",[record_key('login_attempts',['attempt_key'=>$key]),$key]);
 }
 function query(PDO $pdo, string $sql, array $params=[]): PDOStatement {
-    if ($pdo === ($GLOBALS['erp_pdo'] ?? null) && !preg_match('/^(SELECT|SHOW)\b/i', trim($sql))) throw new RuntimeException('ERP reference data is read-only.');
-    if($pdo===($GLOBALS['app_pdo']??null)) {
+    $tables=implode('|',array_keys(APP_FIELDS));
+    $isAppSql=(bool)preg_match('/\b(FROM|JOIN)\s+('.$tables.')\b/i',$sql);
+    if ($pdo === ($GLOBALS['erp_pdo'] ?? null) && !$isAppSql && !preg_match('/^(SELECT|SHOW)\b/i', trim($sql))) throw new RuntimeException('ERP reference data is read-only.');
+    if($pdo===($GLOBALS['app_pdo']??null) && ($isAppSql || $pdo!==($GLOBALS['erp_pdo']??null))) {
         if(!preg_match('/^SELECT\b/i',trim($sql)))throw new RuntimeException('Use typed storage helpers for application writes.');
-        if(stripos($sql,'FOR UPDATE')!==false && preg_match('/FROM students WHERE student_id=\?/i',$sql)) {
-            raw_query($pdo,"SELECT record_id FROM Attence WHERE record_type='students' AND record_key=? FOR UPDATE",[record_key('students',['student_id'=>$params[0]])]);
-            $sql=str_ireplace('FOR UPDATE','',$sql);
-        }
-        $tables=implode('|',array_keys(APP_FIELDS));
-        $sql=preg_replace_callback('/\b(FROM|JOIN)\s+('.$tables.')\b(?:\s+(?:AS\s+)?(?!WHERE\b|LEFT\b|RIGHT\b|INNER\b|JOIN\b|ORDER\b|GROUP\b|LIMIT\b|FOR\b|ON\b|HAVING\b|UNION\b)([a-zA-Z_]\w*))?/i',function($m){
-            $type=strtolower($m[2]);$selects=[];
-            $periods=[attendance_period()];
-            foreach($periods as $period){$columns=[];
-                foreach(APP_FIELDS[$type] as $field){$expr=($type==='attendance' && in_array($field,['evening_status','evening_staff_user_id'],true))?evening_value_sql($field):json_field($field);if($type==='attendance' && $period==='Evening'){if($field==='attendance_status')$expr=evening_value_sql('evening_status');if($field==='staff_user_id')$expr=evening_value_sql('evening_staff_user_id');}if($field==='id'&&$type==='attendance')$expr="COALESCE(($expr),record_id)";if(in_array($field,['id','position','attempts','access_enabled'],true))$expr="CAST(($expr) AS SIGNED)";$columns[]=$expr.' AS `'.$field.'`';}
-                if($type==='attendance')$columns[]="'".$period."' AS attendance_session";
-                $selects[]='SELECT '.implode(',',$columns)." FROM Attence WHERE record_type='".$type."'";
+        if($isAppSql) {
+            if(stripos($sql,'FOR UPDATE')!==false && preg_match('/FROM students WHERE student_id=\?/i',$sql)) {
+                raw_query($pdo,"SELECT record_id FROM Attence WHERE record_type='students' AND record_key=? FOR UPDATE",[record_key('students',['student_id'=>$params[0]])]);
+                $sql=str_ireplace('FOR UPDATE','',$sql);
             }
-            return $m[1].' ('.implode(' UNION ALL ',$selects).') AS '.($m[3]??$type);
-        },$sql);
+            $sql=preg_replace_callback('/\b(FROM|JOIN)\s+('.$tables.')\b(?:\s+(?:AS\s+)?(?!WHERE\b|LEFT\b|RIGHT\b|INNER\b|JOIN\b|ORDER\b|GROUP\b|LIMIT\b|FOR\b|ON\b|HAVING\b|UNION\b)([a-zA-Z_]\w*))?/i',function($m){
+                $type=strtolower($m[2]);$selects=[];
+                $periods=[attendance_period()];
+                foreach($periods as $period){$columns=[];
+                    foreach(APP_FIELDS[$type] as $field){$expr=($type==='attendance' && in_array($field,['evening_status','evening_staff_user_id'],true))?evening_value_sql($field):json_field($field);if($type==='attendance' && $period==='Evening'){if($field==='attendance_status')$expr=evening_value_sql('evening_status');if($field==='staff_user_id')$expr=evening_value_sql('evening_staff_user_id');}if($field==='id'&&$type==='attendance')$expr="COALESCE(($expr),record_id)";if(in_array($field,['id','position','attempts','access_enabled'],true))$expr="CAST(($expr) AS SIGNED)";$columns[]=$expr.' AS `'.$field.'`';}
+                    if($type==='attendance')$columns[]="'".$period."' AS attendance_session";
+                    $selects[]='SELECT '.implode(',',$columns)." FROM Attence WHERE record_type='".$type."'";
+                }
+                return $m[1].' ('.implode(' UNION ALL ',$selects).') AS '.($m[3]??$type);
+            },$sql);
+        }
     }
     return raw_query($pdo,$sql,$params);
 }
@@ -312,7 +372,8 @@ function require_role(string $role): void {
     if (empty($_SESSION['role'])) go('login.php');
     if ($_SESSION['role'] !== $role) { http_response_code(403); exit('You do not have permission to access this dashboard.'); }
     if (time()-($_SESSION['last_activity'] ?? 0)>1800) { $_SESSION=[]; go('login.php'); }
-    $_SESSION['last_activity']=time();
+    if (time()-($_SESSION['last_activity'] ?? 0)>60) $_SESSION['last_activity']=time();
+
     if ($role==='staff') {
         // Only verify against ERP when faculty_name is not yet cached in this session,
         // or every 5 minutes to periodically re-validate access.
