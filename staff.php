@@ -43,7 +43,7 @@ try {
             $savedTotals=query($local,"SELECT COALESCE(SUM(a.attendance_status='Present'),0) present,COALESCE(SUM(a.attendance_status='Absent'),0) absent FROM students s LEFT JOIN attendance a ON a.student_id=s.student_id AND a.attendance_date=? WHERE s.bus_no=? AND s.bus_status='Active' AND NULLIF(TRIM(s.drop_point),'') IS NOT NULL",[$date,$staffBus])->fetch();
             $local->commit();
         } catch(Throwable $ex) {$local->rollBack();throw $ex;}
-        $_SESSION['attendance_confirmation']=attendance_period().' | '.display_date($date).' | Total Present: '.(int)$savedTotals['present'].' / Total Absent: '.(int)$savedTotals['absent'];
+        $_SESSION['attendance_confirmation']=attendance_period().' | '.display_date($date).' | Present: '.(int)$savedTotals['present'].' / Absent: '.(int)$savedTotals['absent'];
         $returnDashboard = ($_POST['return_dashboard'] ?? '') === '1';
         $returnCategory = $_POST['category'] ?? null;
         $cardParams = $returnDashboard && is_string($returnCategory) && isset($categories[$returnCategory]) ? ['category'=>$returnCategory] : [];
