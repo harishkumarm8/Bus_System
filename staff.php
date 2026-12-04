@@ -40,9 +40,10 @@ try {
             if(attendance_period()==='Morning'){$record['attendance_status']=$status;$record['staff_user_id']=$_SESSION['user_id'];if(empty($record['evening_manual'])){$record['evening_status']=evening_attendance_open($date)?$status:null;$record['evening_staff_user_id']=evening_attendance_open($date)?$_SESSION['user_id']:null;$record['evening_manual']=false;}}
             else{$record['evening_status']=$status;$record['evening_staff_user_id']=$_SESSION['user_id'];$record['evening_manual']=true;}
             store_put($local,'attendance',$record,array_keys($record));
+            $savedTotals=query($local,"SELECT COALESCE(SUM(a.attendance_status='Present'),0) present,COALESCE(SUM(a.attendance_status='Absent'),0) absent FROM students s LEFT JOIN attendance a ON a.student_id=s.student_id AND a.attendance_date=? WHERE s.bus_no=? AND s.bus_status='Active' AND NULLIF(TRIM(s.drop_point),'') IS NOT NULL",[$date,$staffBus])->fetch();
             $local->commit();
         } catch(Throwable $ex) {$local->rollBack();throw $ex;}
-        $_SESSION['attendance_confirmation']=attendance_period().' attendance saved as '.$status.' for '.display_date($date).'.';
+        $_SESSION['attendance_confirmation']=attendance_period().' | '.display_date($date).' | Bus '.$staffBus.' — Total Present: '.(int)$savedTotals['present'].' / Total Absent: '.(int)$savedTotals['absent'];
         $returnDashboard = ($_POST['return_dashboard'] ?? '') === '1';
         $returnCategory = $_POST['category'] ?? null;
         $cardParams = $returnDashboard && is_string($returnCategory) && isset($categories[$returnCategory]) ? ['category'=>$returnCategory] : [];
