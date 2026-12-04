@@ -381,3 +381,9 @@ if (directoryList) {
 const noticeAudience=document.getElementById('notice-audience');
 if(noticeAudience){const updateAudience=()=>{const specific=noticeAudience.value==='Specific';document.getElementById('notice-bus-wrap').hidden=!specific;const bus=document.getElementById('notice-bus');bus.required=specific;bus.disabled=!specific;};noticeAudience.addEventListener('change',updateAudience);updateAudience();}
 
+
+const attendanceConfirmation=document.querySelector('.attendance-confirmation');
+if(attendanceConfirmation){
+ const timer=setTimeout(()=>attendanceConfirmation.remove(),5000);
+ attendanceConfirmation.querySelector('button').addEventListener('click',()=>{clearTimeout(timer);attendanceConfirmation.remove();});
+}

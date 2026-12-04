@@ -3369,3 +3369,6 @@ html.cinematic-intro.cinematic-revealing body.auth-shell :is(.college-header, .p
     display: none !important;
   }
 }
+.attendance-confirmation{position:fixed;bottom:24px;right:24px;z-index:1080;display:flex;align-items:flex-start;gap:12px;width:380px;max-width:calc(100vw - 32px);padding:16px;background:var(--surface,#fff);color:var(--ink,#302637);border:1px solid var(--line,#e7e1e9);border-left:4px solid #398563;border-radius:12px;box-shadow:0 8px 32px #0002}
+.attendance-confirmation>i{color:#398563;font-size:24px;line-height:28px}.attendance-confirmation strong{font-size:16px;line-height:24px}.attendance-confirmation p{margin:4px 0 0;font-size:14px;line-height:20px;overflow-wrap:anywhere}.attendance-confirmation-close{flex-shrink:0;margin-left:auto;display:grid;place-items:center;min-width:36px;min-height:36px;border:0;border-radius:8px;background:transparent;color:inherit}.attendance-confirmation-close:hover{background:#9870aa20}.attendance-confirmation-close:focus-visible{outline:2px solid #9870aa}
+@media(max-width:767px){.attendance-confirmation{bottom:calc(16px + env(safe-area-inset-bottom));right:12px;max-width:calc(100vw - 24px)}.attendance-confirmation-close{min-width:44px;min-height:44px}}

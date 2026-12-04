@@ -42,7 +42,7 @@ try {
             store_put($local,'attendance',$record,array_keys($record));
             $local->commit();
         } catch(Throwable $ex) {$local->rollBack();throw $ex;}
-        flash('Attendance saved as '.$status.' for '.display_date($date).'.');
+        $_SESSION['attendance_confirmation']=attendance_period().' attendance saved as '.$status.' for '.display_date($date).'.';
         $returnDashboard = ($_POST['return_dashboard'] ?? '') === '1';
         $returnCategory = $_POST['category'] ?? null;
         $cardParams = $returnDashboard && is_string($returnCategory) && isset($categories[$returnCategory]) ? ['category'=>$returnCategory] : [];
