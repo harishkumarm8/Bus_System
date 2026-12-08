@@ -3037,7 +3037,6 @@ body {
 [data-theme="dark"] .app-shell .workspace,
 [data-theme="ultra-dark"] .app-shell .workspace {
   position: relative;
-  z-index: 1;
   background-color: transparent;
 }
 .app-shell .mobile-screen.current {

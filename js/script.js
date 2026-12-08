@@ -168,6 +168,11 @@ if (dock) {
   syncNavigation();
 }
 
+const studentModal = document.getElementById('studentModal');
+if (studentModal && studentModal.parentElement !== document.body) {
+  document.body.append(studentModal);
+}
+
 document.querySelectorAll('.edit-student').forEach(button => {
   button.addEventListener('click', () => {
     const student = JSON.parse(button.dataset.student);
