@@ -47,7 +47,6 @@ try {
         $clean=[];foreach($points as $point) { if(!is_string($point)||strlen(trim($point))>150) throw new RuntimeException('Invalid drop point name.');if(trim($point)!=='')$clean[]=trim($point); }
         if(!$clean) throw new RuntimeException('Enter at least one drop point.');
         if(count(array_unique(array_map('strtolower',$clean)))!==count($clean)) throw new RuntimeException('Drop point names must be unique for this bus.');
-        if($original!=='' && $original!==$bus) throw new RuntimeException('Existing bus numbers cannot be renamed here.');
         $staffIds=$_POST['staff_ids']??[];
         if(!is_array($staffIds)||count($staffIds)>200) throw new RuntimeException('Invalid staff selection.');
         $selected=[];
@@ -61,7 +60,16 @@ try {
         $local->beginTransaction();
         try {
             if($original==='') store_put($local,'buses',['bus_no'=>$bus,'driver_name'=>$driver,'driver_phone'=>$phone]);
-            else { validate_bus($local,$original);store_update($local,'buses',['bus_no'=>$bus],['driver_name'=>$driver,'driver_phone'=>$phone]); }
+            else {
+                validate_bus($local,$original);
+                if($original!==$bus) {
+                    if(query($local,'SELECT bus_no FROM buses WHERE bus_no=?',[$bus])->fetch()) throw new RuntimeException('This bus number already exists. Choose another number.');
+                    raw_query($local,"UPDATE Attence SET record_key=?,payload=JSON_SET(payload,'$.bus_no',?) WHERE record_type='buses' AND record_key=?",[record_key('buses',['bus_no'=>$bus]),$bus,record_key('buses',['bus_no'=>$original])]);
+                    raw_query($local,"UPDATE Attence SET payload=JSON_SET(payload,'$.bus_no',?) WHERE record_type IN ('students','faculty_access','notifications') AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.bus_no'))=?",[$bus,$original]);
+                    store_delete($local,'bus_drop_points','bus_no',$original);
+                }
+                store_update($local,'buses',['bus_no'=>$bus],['driver_name'=>$driver,'driver_phone'=>$phone]);
+            }
             store_delete($local,'bus_drop_points','bus_no',$bus);
             $dropRows=[];foreach($clean as $i=>$point)$dropRows[]=['bus_no'=>$bus,'position'=>$i+1,'drop_point'=>$point];
             store_put_batch($local,'bus_drop_points',$dropRows);
@@ -342,7 +350,7 @@ function render_bus_management(PDO $local, array $cardContext): void {
     if($_SERVER['REQUEST_METHOD']==='POST')$selectedStaff=is_array($_POST['staff_ids']??null)?array_values(array_filter($_POST['staff_ids'],'is_string')):[];
     $points=array_slice($points?:[''],0,20);$selectedStaff=$selectedStaff?:[''];
     ?><section class="panel"><h2 class="heading-5"><?=$edit!==''?'Edit bus details':'Add a bus'?></h2><form method="post" action="?<?=e(http_build_query(['action'=>'add_bus']+$cardContext))?>"><?php csrf_field();?><input type="hidden" name="original_bus" value="<?=e($edit)?>">
-    <div class="bus-form-grid"><label>Bus number<input class="form-control" name="bus_no" maxlength="50" required value="<?=e($bus['bus_no']??'')?>" <?=$edit!==''?'readonly':''?>></label><label>Driver name<input class="form-control" name="driver_name" maxlength="150" required value="<?=e($bus['driver_name']??'')?>"></label><label>Driver phone number<input class="form-control" type="tel" name="driver_phone" maxlength="25" required value="<?=e($bus['driver_phone']??'')?>"></label></div>
+    <div class="bus-form-grid"><label>Bus number<input class="form-control" name="bus_no" maxlength="50" required value="<?=e($bus['bus_no']??'')?>"></label><label>Driver name<input class="form-control" name="driver_name" maxlength="150" required value="<?=e($bus['driver_name']??'')?>"></label><label>Driver phone number<input class="form-control" type="tel" name="driver_phone" maxlength="25" required value="<?=e($bus['driver_phone']??'')?>"></label></div>
     <h3 class="heading-6 mt-4">Drop points</h3><p class="caption-2">Add stops one at a time in route order, up to 20 points.</p>
     <div id="drop-point-list" class="repeat-list" data-max="20"><?php foreach($points as $i=>$point):?><div class="repeat-row"><label><span class="row-label">Drop point <?=$i+1?></span><input class="form-control" name="drop_points[]" maxlength="150" value="<?=e($point)?>" required></label><button type="button" class="btn btn-outline-secondary remove-row">Remove</button></div><?php endforeach;?></div><button type="button" class="btn btn-outline-secondary mt-3 add-row" data-list="drop-point-list">Add another drop point</button>
     <h3 class="heading-6 mt-4">Staff in charge</h3>
