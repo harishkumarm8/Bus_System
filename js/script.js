@@ -187,7 +187,7 @@ document.querySelectorAll('.edit-student').forEach(button => {
     document.getElementById('edit-name').textContent = student.student_name;
   });
 });
-document.querySelectorAll('form[method="post"]').forEach(form => {
+document.querySelectorAll('form[method="post"]:not(.attendance-actions)').forEach(form => {
   form.addEventListener('submit', event => {
     if (form.dataset.submitting) { event.preventDefault(); return; }
     form.dataset.submitting = 'true';
@@ -412,4 +412,60 @@ document.querySelector('#print-student-directory')?.addEventListener('click', ()
   frame.contentWindow.addEventListener('afterprint', () => frame.remove(), {once:true});
   frame.contentWindow.focus();
   frame.contentWindow.print();
+});
+
+
+// Save each attendance choice without navigating away from the list.
+let pendingAttendanceSaves = 0;
+document.querySelectorAll('form.attendance-actions').forEach(form => {
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (form.dataset.submitting || !event.submitter) return;
+    const status = event.submitter.value;
+    const previous = form.querySelector('[aria-pressed="true"]')?.value;
+    const data = new FormData(form);
+    data.set('status', status);
+    const buttons = [...form.querySelectorAll('button')];
+    const submit = document.querySelector('form[action="staff.php?action=submit"] button');
+    let feedback = form.parentElement.querySelector('.attendance-save-feedback');
+    if (!feedback) {
+      feedback = document.createElement('small');
+      feedback.className = 'attendance-save-feedback';
+      feedback.setAttribute('role', 'status');
+      form.after(feedback);
+    }
+    feedback.textContent = 'Saving…';
+    form.dataset.submitting = 'true';
+    buttons.forEach(button => { button.disabled = true; });
+    pendingAttendanceSaves++;
+    if (submit) submit.disabled = true;
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', body: data,
+        headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'}
+      });
+      if (!response.headers.get('content-type')?.includes('application/json')) {
+        throw new Error('Session expired or save unavailable. Refresh and try again.');
+      }
+      const result = await response.json();
+      if (!response.ok || result.error) throw new Error(result.error || 'Attendance could not be saved.');
+      buttons.forEach(button => button.setAttribute('aria-pressed', String(button.value === result.status)));
+      feedback.textContent = '';
+      if (previous !== result.status) {
+        const changes = {[result.status.toLowerCase()]: 1, [previous ? previous.toLowerCase() : 'pending']: -1};
+        document.querySelectorAll('#attendance-summary .attendance-stat').forEach(card => {
+          const category = new URL(card.href).searchParams.get('category');
+          const count = card.querySelector('strong');
+          if (count && changes[category]) count.textContent = String(Math.max(0, Number(count.textContent) + changes[category]));
+        });
+      }
+    } catch (error) {
+      feedback.textContent = error.message || 'Save failed. Please try again.';
+    } finally {
+      delete form.dataset.submitting;
+      buttons.forEach(button => { button.disabled = false; });
+      pendingAttendanceSaves--;
+      if (submit) submit.disabled = pendingAttendanceSaves > 0;
+    }
+  });
 });

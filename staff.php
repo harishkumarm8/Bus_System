@@ -24,6 +24,7 @@ $categories = ['eligible'=>'Eligible students','present'=>'Present','absent'=>'A
 $dashboard = $action === 'dashboard';
 $category = $dashboard && is_string($_GET['category'] ?? null) && isset($categories[$_GET['category']])
     ? $_GET['category'] : null;
+$asyncMark=in_array($action,['mark','edit'],true) && ($_SERVER['HTTP_X_REQUESTED_WITH']??'')==='XMLHttpRequest';
 $error='';$date=date('Y-m-d');
 try {
     $local=db();
@@ -50,13 +51,14 @@ try {
             $savedTotals=query($local,"SELECT COALESCE(SUM(a.attendance_status='Present'),0) present,COALESCE(SUM(a.attendance_status='Absent'),0) absent FROM students s LEFT JOIN attendance a ON a.student_id=s.student_id AND a.attendance_date=? WHERE s.bus_no=? AND s.bus_status='Active' AND NULLIF(TRIM(s.drop_point),'') IS NOT NULL",[$date,$staffBus])->fetch();
             $_SESSION['attendance_confirmation']=attendance_period().' | '.display_date($date).' | Present: '.(int)$savedTotals['present'].' / Absent: '.(int)$savedTotals['absent'];
         }
+        if($asyncMark){header('Content-Type: application/json');header('Cache-Control: no-store');echo json_encode(['status'=>$status],JSON_THROW_ON_ERROR);exit;}
         $returnDashboard = ($_POST['return_dashboard'] ?? '') === '1';
         $returnCategory = $_POST['category'] ?? null;
         $cardParams = $returnDashboard && is_string($returnCategory) && isset($categories[$returnCategory]) ? ['category'=>$returnCategory] : [];
         go('staff.php?'.http_build_query($cardParams + ['action'=>$returnDashboard?'dashboard':'attendance','period'=>attendance_period(),'date'=>$date,'q'=>input('q',100,false),'page'=>max(1,(int)($_POST['page']??1)),'dept'=>input('dept',150,false),'year'=>input('year',150,false),'status'=>input('filter_status',150,false)]).($cardParams ? '#category-list' : ''));
     }
     $date=date_value($_GET['date']??date('Y-m-d'));
-} catch(Throwable $ex) {$error=safe_error($ex);}
+} catch(Throwable $ex) {$error=safe_error($ex);if($asyncMark){http_response_code(400);header('Content-Type: application/json');echo json_encode(['error'=>$error]);exit;}}
 $history=$action==='history';page_start($history?'Your attendance history':($action==='dashboard'?'Staff dashboard':'Daily bus attendance'),'staff',$action==='filter'?'attendance':$action);
 if($error) echo '<div class="alert alert-danger" role="alert">'.e($error).'</div>';
 try {
