@@ -392,3 +392,24 @@ if(attendanceConfirmation){
  const timer=setTimeout(()=>attendanceConfirmation.remove(),5000);
  attendanceConfirmation.querySelector('button').addEventListener('click',()=>{clearTimeout(timer);attendanceConfirmation.remove();});
 }
+
+
+// Print the displayed directory without navigation or editing controls.
+document.querySelector('#print-student-directory')?.addEventListener('click', () => {
+  const source = document.querySelector('.student-directory-table table');
+  if (!source) return;
+  const table = source.cloneNode(true);
+  table.querySelectorAll('tr').forEach(row => row.lastElementChild?.remove());
+  const frame = document.createElement('iframe');
+  frame.title = 'Student directory print preview';
+  frame.style.cssText = 'position:fixed;width:0;height:0;border:0';
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  doc.open();
+  doc.write('<!doctype html><html><head><title>Student directory</title><style>@page{size:landscape;margin:12mm}body{font:11px Arial,sans-serif;color:#111}h1,h2{text-align:center}h1{font-size:18px}h2{font-size:14px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:7px;text-align:left}th{background:#eee}small{display:block}tr{break-inside:avoid}thead{display:table-header-group}</style></head><body><h1>GRACE COLLEGE OF ENGINEERING</h1><h2>Student directory</h2></body></html>');
+  doc.close();
+  doc.body.append(table);
+  frame.contentWindow.addEventListener('afterprint', () => frame.remove(), {once:true});
+  frame.contentWindow.focus();
+  frame.contentWindow.print();
+});
