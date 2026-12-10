@@ -463,7 +463,7 @@ document.querySelectorAll('form.attendance-actions').forEach(form => {
       feedback.textContent = error.message || 'Save failed. Please try again.';
     } finally {
       delete form.dataset.submitting;
-      buttons.forEach(button => { button.disabled = false; });
+      buttons.forEach(button => { button.disabled = button.getAttribute('aria-pressed') === 'true'; });
       pendingAttendanceSaves--;
       if (submit) submit.disabled = pendingAttendanceSaves > 0;
     }
