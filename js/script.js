@@ -448,3 +448,9 @@ document.querySelectorAll('form.attendance-actions').forEach(form => {
     }
   });
 });
+
+document.querySelector('.bus-directory-table tbody')?.addEventListener('click', event => {
+  if (event.target.closest('a, button, summary')) return;
+  const disclosure = event.target.closest('tr')?.querySelector('.bus-disclosure');
+  if (disclosure && disclosure.getClientRects().length) disclosure.open = !disclosure.open;
+});
