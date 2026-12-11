@@ -2499,7 +2499,8 @@ body {
     flex-direction: column;
     align-items: center;
     gap: 3px;
-    width: 68px;
+    width: min(68px, calc(var(--radial-r) * 0.52));
+    min-height: 66px;
     text-decoration: none;
     text-align: center;
     opacity: 0;
@@ -2509,11 +2510,10 @@ body {
       opacity 180ms cubic-bezier(.22, 1, .36, 1) calc(var(--close-delay) + 80ms);
     pointer-events: none;
   }
-  .radial-item:nth-child(1) { --rx: calc(var(--radial-r) * -0.829); --ry: calc(var(--radial-r) * -0.559); --delay: 0ms;   --close-delay: 96ms; }
-  .radial-item:nth-child(2) { --rx: calc(var(--radial-r) * -0.469); --ry: calc(var(--radial-r) * -0.883); --delay: 35ms;  --close-delay: 72ms; }
-  .radial-item:nth-child(3) { --rx: 0px;                            --ry: calc(var(--radial-r) * -1);     --delay: 70ms;  --close-delay: 48ms; }
-  .radial-item:nth-child(4) { --rx: calc(var(--radial-r) * 0.469);  --ry: calc(var(--radial-r) * -0.883); --delay: 105ms; --close-delay: 24ms; }
-  .radial-item:nth-child(5) { --rx: calc(var(--radial-r) * 0.829);  --ry: calc(var(--radial-r) * -0.559); --delay: 140ms; --close-delay: 0ms; }
+  .radial-item:nth-child(1) { --rx: calc(var(--radial-r) * -0.866); --ry: calc(var(--radial-r) * -0.5); --delay: 0ms; --close-delay: 72ms; }
+  .radial-item:nth-child(2) { --rx: calc(var(--radial-r) * -0.342); --ry: calc(var(--radial-r) * -0.940); --delay: 35ms; --close-delay: 48ms; }
+  .radial-item:nth-child(3) { --rx: calc(var(--radial-r) * 0.342); --ry: calc(var(--radial-r) * -0.940); --delay: 70ms; --close-delay: 24ms; }
+  .radial-item:nth-child(4) { --rx: calc(var(--radial-r) * 0.866); --ry: calc(var(--radial-r) * -0.5); --delay: 105ms; --close-delay: 0ms; }
 
   .radial-menu.open .radial-item {
     opacity: 1;

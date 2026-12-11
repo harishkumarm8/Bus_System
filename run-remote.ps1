@@ -30,8 +30,8 @@ Get-Content -LiteralPath $envFile | ForEach-Object {
 Write-Host ''
 Write-Host "Bus Attendance is running at http://127.0.0.1:$Port" -ForegroundColor Green
 Write-Host "Database: $($env:TIDB_DB_NAME) on $($env:TIDB_HOST):$($env:TIDB_PORT)"
-Write-Host 'Admin username: busadmin@123 (password: ADMIN_PASSWORD_HASH in .env)'
-Write-Host 'Faculty / staff: sign in with a faculty ID and leave the password blank.'
+Write-Host 'Admin login uses ADMIN_USERNAME and ADMIN_PASSWORD_HASH.'
+Write-Host 'Faculty / staff: sign-in requires a faculty ID and a verified ERP credential.'
 Write-Host 'Press Ctrl+C to stop the web server.'
 Write-Host ''
 

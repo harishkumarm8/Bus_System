@@ -1,6 +1,5 @@
 <?php
 declare(strict_types=1);
-const ADMIN_USERNAME = 'busadmin@123';
 if (is_file(__DIR__.'/.env')) {
     foreach (file(__DIR__.'/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
         $line = trim($line);
@@ -17,6 +16,7 @@ if (is_file(__DIR__.'/.env')) {
         }
     }
 }
+define('ADMIN_USERNAME', getenv('ADMIN_USERNAME') ?: 'busadmin@123');
 define('ADMIN_PASSWORD_HASH', getenv('ADMIN_PASSWORD_HASH') ?: ((is_file(__DIR__.'/.admin-private.ini') ? parse_ini_file(__DIR__.'/.admin-private.ini') : [])['password_hash'] ?? ''));
 if(PHP_SAPI!=='cli' && is_file(__DIR__.'/database/migration.lock')) { http_response_code(503); header('Retry-After: 120'); exit('Database migration in progress. Please refresh in a few minutes.'); }
 
@@ -36,7 +36,7 @@ define('ERP_DB', TIDB_DB + ['name' => (getenv('TIDB_DB_NAME') ?: 'bus_system')])
 define('SETUP_TOKEN', (getenv('SETUP_TOKEN') ?: ''));
 // Fill these ONLY after inspecting the actual schema and existing authentication code.
 const FACULTY_USERNAME_COLUMN = 'f_id';
-const FACULTY_PASSWORD_COLUMN = '';
+const FACULTY_PASSWORD_COLUMN = 'f_spin';
 // Supported explicit formats: password_hash, md5, sha256, plaintext. Never auto-detect legacy formats.
 const FACULTY_PASSWORD_FORMAT = '';
 // Optional verified class mapping. All three must be set together; otherwise year is NULL.
@@ -385,6 +385,7 @@ function require_role(string $role): void {
     if (time()-($_SESSION['last_activity'] ?? 0)>60) $_SESSION['last_activity']=time();
 
     if ($role==='staff') {
+        if (empty($_SESSION['faculty_password_verified'])) { $_SESSION=[]; go('login.php'); }
         // Only verify against ERP when faculty_name is not yet cached in this session,
         // or every 5 minutes to periodically re-validate access.
         $needsERP = empty($_SESSION['faculty_name'])

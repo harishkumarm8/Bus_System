@@ -20,14 +20,19 @@ try {
         if($admin) {
             if($password!=='' && password_verify($password,$admin['password_hash'])) $id=$admin['id'];
         } else {
-            // Faculty ID-only access, explicitly requested for the local installation.
-            $ERP=db(true);
-            $rows=query($ERP,"SELECT f_id,f_fname,f_lname FROM erp_faculty WHERE f_id=? LIMIT 2",[$username])->fetchAll();
-            if(count($rows)===1 && faculty_enabled((string)$rows[0]['f_id'])) $id=$rows[0]['f_id'];
+            if (FACULTY_PASSWORD_FORMAT==='') throw new RuntimeException('Faculty sign-in is unavailable until ERP PIN verification is configured.');
+            $column=ident(FACULTY_PASSWORD_COLUMN);
+            $rows=query(db(true),"SELECT f_id,$column AS credential FROM erp_faculty WHERE f_id=? LIMIT 2",[$username])->fetchAll();
+            if (count($rows)===1 && $password!=='' && (string)$rows[0]['credential']!==''
+                && hash_equals((string)$rows[0]['f_id'],$username)
+                && verify_faculty_password($password,(string)$rows[0]['credential'])
+                && faculty_enabled($username)) $id=$username;
         }
-        if($id===null) throw new RuntimeException('Login failed. Check your admin credentials or faculty ID.');
+        if($id===null) throw new RuntimeException('Login failed. Check your username and password.');
         store_delete($local,'login_attempts','attempt_key',$key);
-        session_regenerate_id(true);$_SESSION=['role'=>$role,'user_id'=>(string)$id,'username'=>$username,'last_activity'=>time(),'csrf'=>bin2hex(random_bytes(32))];go($role.'.php');
+        session_regenerate_id(true);$_SESSION=['role'=>$role,'user_id'=>(string)$id,'username'=>$username,'last_activity'=>time(),'csrf'=>bin2hex(random_bytes(32))];
+        if ($role==='staff') $_SESSION['faculty_password_verified']=true;
+        go($role.'.php');
     }
 } catch(Throwable $ex) { $error=safe_error($ex); }
 page_start($action==='setup'?'Set up your workspace':'Bus attendance management',null,'',$action!=='setup' && $error==='');

@@ -16,7 +16,6 @@ if ($role === 'admin') {
     $moreItems = [
         ['Add Bus', $items['add_bus'][1], 'admin.php?action=add_bus', $active === 'add_bus'],
         ['Faculty Management', $items['faculty'][1], 'admin.php?action=faculty', in_array($active, ['faculty', 'update_faculty'], true)],
-        ['Bus Attendance', 'check2-square', $attendanceUrl, $active === 'reports' && !$isReportHistory],
         ['Attendance History', 'clock-history', $historyUrl, $isReportHistory],
         ['Synchronize Students', $items['sync_students'][1], 'admin.php?action=sync_students', in_array($active, ['sync_students', 'inspect'], true)],
     ];
