@@ -4,29 +4,31 @@ function reportDate(value){return /^\d{4}-\d{2}-\d{2}$/.test(value)?value.split(
 function buildAttendancePdf(data, Pdf) {
   const doc = new Pdf({orientation:'landscape', unit:'mm', format:'a4'});
   const rows = data.rows;
+  const directory = data.kind === 'students';
   const present = rows.reduce((n,row)=>n+(row.attendance_status==='Present'?1:0)+(data.period==='All' && row.evening_status==='Present'?1:0),0);
   const absent = rows.reduce((n,row)=>n+(row.attendance_status==='Absent'?1:0)+(data.period==='All' && row.evening_status==='Absent'?1:0),0);
   const combined = data.period === 'All';
   const fields = ['student_name','reg_no','year','dept','bus_no','drop_point'];
-  const reportRows=rows.map(row=>[...fields.map(key=>String(row[key]??'Unassigned')),
+  let reportRows=rows.map(row=>[...fields.map(key=>String(row[key]??'Unassigned')),
     combined?(row.attendance_status||'Not yet marked')+' / '+(row.evening_status||'Not yet marked'):(row.attendance_status||'Not yet marked'),
     combined && row.staff_name!==row.evening_staff_name?(row.staff_name||'Not recorded')+' / '+(row.evening_staff_name||'Not recorded'):(row.staff_name||'Not recorded')]);
+  if(directory) reportRows=rows.map(row=>[...fields.map(key=>String(row[key]??'Unassigned')),row.unavailable_reason?'Not available':(row.bus_status||'Inactive')]);
   const header = () => {
     doc.setFontSize(16);doc.setTextColor(104,17,114);
     doc.text('GRACE COLLEGE OF ENGINEERING',148.5,15,{align:'center'});
     doc.setFontSize(11);doc.setTextColor(40);
-    doc.text('Bus attendance report | ' + reportDate(data.date) + ' | ' + (data.period || 'Morning'),148.5,23,{align:'center'});
+    doc.text((directory?'Student directory | '+reportDate(data.date):'Bus attendance report | ' + reportDate(data.date) + ' | ' + (data.period || 'Morning')),148.5,23,{align:'center'});
     doc.setFontSize(9);
-    doc.text('Records: '+rows.length+'   Present: '+present+'   Absent: '+absent,148.5,30,{align:'center'});
+    doc.text('Records: '+rows.length+(directory?'':'   Present: '+present+'   Absent: '+absent),148.5,30,{align:'center'});
   };
   doc.autoTable({
     startY:40, margin:{top:40,bottom:44,left:14,right:14},
-    head:[['Student name','Register no.','Year','Department','Bus','Drop point',combined?'Morning / Evening':(data.period||'Morning'),'Staff name']],
-    body:rows.length?reportRows:[[{content:'No attendance records for the selected filters.',colSpan:8}]],
+    head:directory?[['Student name','Register no.','Year','Department','Bus','Drop point','Bus status']]:[['Student name','Register no.','Year','Department','Bus','Drop point',combined?'Morning / Evening':(data.period||'Morning'),'Staff name']],
+    body:rows.length?reportRows:[[{content:directory?'No matching students.':'No attendance records for the selected filters.',colSpan:directory?7:8}]],
     styles:{fontSize:8,cellPadding:2.5,overflow:'linebreak'},
     headStyles:{fillColor:[104,17,114],textColor:255},
     alternateRowStyles:{fillColor:[248,243,249]},
-    columnStyles:{0:{cellWidth:45},1:{cellWidth:31},2:{cellWidth:12},3:{cellWidth:25},4:{cellWidth:12},5:{cellWidth:40},6:{cellWidth:46},7:{cellWidth:58}},
+    columnStyles:directory?{}:{0:{cellWidth:45},1:{cellWidth:31},2:{cellWidth:12},3:{cellWidth:25},4:{cellWidth:12},5:{cellWidth:40},6:{cellWidth:46},7:{cellWidth:58}},
     didDrawPage:header
   });
   const pages=doc.getNumberOfPages();
@@ -74,4 +76,16 @@ if(typeof document!=='undefined')document.querySelectorAll('.download-pdf-bottom
  button.addEventListener('click',()=>{const primary=document.getElementById('download-report-pdf');if(primary && !primary.disabled)primary.click();});
  const primary=document.getElementById('download-report-pdf');
  if(primary)new MutationObserver(()=>{button.disabled=primary.disabled;}).observe(primary,{attributes:true,attributeFilter:['disabled']});
+});
+
+
+if(typeof document!=='undefined') document.getElementById('download-student-directory')?.addEventListener('click',function(){
+  const feedback=document.getElementById('student-download-feedback');
+  this.disabled=true;
+  try{
+    const data=JSON.parse(document.getElementById('student-download-data').textContent);
+    buildAttendancePdf(data,window.jspdf.jsPDF).save('students-'+reportDate(data.date)+'.pdf');
+    feedback.textContent='PDF downloaded.';
+  }catch(error){feedback.textContent='PDF download failed. Please refresh and try again.';}
+  finally{this.disabled=false;}
 });
