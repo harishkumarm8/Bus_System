@@ -385,7 +385,7 @@ function require_role(string $role): void {
     if (time()-($_SESSION['last_activity'] ?? 0)>60) $_SESSION['last_activity']=time();
 
     if ($role==='staff') {
-        if (empty($_SESSION['faculty_password_verified'])) { $_SESSION=[]; go('login.php'); }
+        if (empty($_SESSION['faculty_id_verified'])) { $_SESSION=[]; go('login.php'); }
         // Only verify against ERP when faculty_name is not yet cached in this session,
         // or every 5 minutes to periodically re-validate access.
         $needsERP = empty($_SESSION['faculty_name'])
