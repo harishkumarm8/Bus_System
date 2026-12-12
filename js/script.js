@@ -454,3 +454,24 @@ document.querySelector('.bus-directory-table tbody')?.addEventListener('click', 
   const disclosure = event.target.closest('tr')?.querySelector('.bus-disclosure');
   if (disclosure && disclosure.getClientRects().length) disclosure.open = !disclosure.open;
 });
+
+
+// Check for ERP updates while the directory is open; do not interrupt edits.
+const studentSyncForm=document.getElementById('student-auto-sync');
+if(studentSyncForm){
+  let syncing=false;
+  setInterval(async()=>{
+    if(syncing || document.hidden || document.querySelector('.modal.show,dialog[open]') || document.activeElement?.matches('input,select,textarea'))return;
+    syncing=true;
+    const feedback=document.getElementById('student-sync-feedback');
+    try{
+      const response=await fetch(studentSyncForm.action,{method:'POST',body:new FormData(studentSyncForm),headers:{Accept:'application/json'}});
+      if(!response.ok || !response.headers.get('content-type')?.includes('application/json'))throw new Error();
+      const result=await response.json();
+      if(result.error)throw new Error();
+      feedback.textContent='';
+      if(result.fingerprint!==studentSyncForm.dataset.fingerprint && !document.querySelector('.modal.show,dialog[open]') && !document.activeElement?.matches('input,select,textarea'))location.reload();
+    }catch(error){feedback.textContent='Automatic sync unavailable. Retrying shortly.';}
+    finally{syncing=false;}
+  },60000);
+}

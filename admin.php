@@ -1,38 +1,26 @@
 <?php
 require __DIR__.'/config.php';require_role('admin');notifications_route('admin');
 $action=is_string($_GET['action']??null)?$_GET['action']:'dashboard';
-if(!in_array($action,['dashboard','students','sync_students','inspect','update_student','reports','export','pdf_data','faculty','update_faculty','add_bus','buses'],true)) { http_response_code(404);page_start('Page not found','admin');echo '<a href="admin.php">Back to dashboard</a>';page_end();exit; }
+if(!in_array($action,['dashboard','students','sync_students','inspect','update_student','reports','export','pdf_data','faculty','update_faculty','add_bus','buses','auto_sync'],true)) { http_response_code(404);page_start('Page not found','admin');echo '<a href="admin.php">Back to dashboard</a>';page_end();exit; }
 $cardLabels = ['total'=>'Synchronized students','active_buses'=>'Active buses','inactive_buses'=>'Inactive buses','active_drops'=>'Active drop points'];
 $card = is_string($_GET['card'] ?? null) && isset($cardLabels[$_GET['card']]) ? $_GET['card'] : null;
 $origin = ($_GET['origin'] ?? $action) === 'dashboard' ? 'dashboard' : 'students';
 $cardContext = $card ? ['card'=>$card,'origin'=>$origin] : [];
 $cardReturn = 'admin.php?'.http_build_query(['action'=>$origin]+$cardContext).'#admin-card-list';
+if($action==='auto_sync'){
+    header('Content-Type: application/json');header('Cache-Control: no-store');
+    try{
+        check_post();$local=db();sync_erp_students($local);
+        echo json_encode(['fingerprint'=>student_directory_fingerprint($local)],JSON_THROW_ON_ERROR);
+    }catch(Throwable $ex){http_response_code(400);echo json_encode(['error'=>safe_error($ex)]);}
+    exit;
+}
 $error='';$schema=[];
 try {
     $local=db();
+    if(in_array($action,['students','dashboard'],true) && $_SERVER['REQUEST_METHOD']==='GET')sync_erp_students($local);
     if($action==='sync_students' && $_SERVER['REQUEST_METHOD']==='POST') {
-        check_post();$ERP=db(true);
-        require_columns($ERP,'erp_student',['stu_id','stu_regno','stu_fname','stu_lname','stu_dept','cls_id','stu_transport']);
-        $year='NULL';$join='';
-        if(CLASS_TABLE!=='' || CLASS_ID_COLUMN!=='' || CLASS_YEAR_COLUMN!=='') {
-            require_columns($ERP,CLASS_TABLE,[CLASS_ID_COLUMN,CLASS_YEAR_COLUMN]);
-            $ct=ident(CLASS_TABLE);$ci=ident(CLASS_ID_COLUMN);$cy=ident(CLASS_YEAR_COLUMN);
-            if($ERP->query("SELECT $ci FROM $ct GROUP BY $ci HAVING COUNT(*)>1 LIMIT 1")->fetch()) throw new RuntimeException('The configured class identifier is not unique. Check the class mapping.');
-            $year='c.'.$cy;$join=" LEFT JOIN $ct c ON c.$ci=s.cls_id";
-        }
-        $source=query($ERP,"SELECT s.stu_id,s.stu_regno,s.stu_fname,s.stu_lname,s.stu_dept,$year AS academic_year FROM erp_student s $join WHERE s.stu_transport=?",['yes']);
-        $batch=[];
-        while($s=$source->fetch()) {
-            if(trim((string)$s['stu_id'])==='') throw new RuntimeException('A ERP student has an empty ID. Synchronization was rolled back.');
-            $yr=academic_year($s['academic_year']);
-            $batch[]=['student_id'=>(string)$s['stu_id'],'reg_no'=>(string)$s['stu_regno'],'student_name'=>trim($s['stu_fname'].' '.$s['stu_lname']),'year'=>$yr,'dept'=>student_department((string)$s['stu_regno'],$yr),'bus_no'=>null,'drop_point'=>null,'drop_point_status'=>'Inactive','bus_status'=>'Inactive'];
-        }
-        $local->beginTransaction();
-        try {
-            store_put_batch($local,'students',$batch,['reg_no','student_name','year','dept']);
-            $local->commit();
-        } catch(Throwable $ex) { $local->rollBack();throw $ex; }
-        $count=count($batch);
+        check_post();$count=sync_erp_students($local);
         $_SESSION['sync_count']=$count;flash("Synchronized $count eligible students. Existing transport assignments were preserved.");go('admin.php?action=students');
     }
     if($action==='inspect') {
@@ -230,6 +218,8 @@ try {
             </div><button type="button" class="btn btn-outline-secondary btn-sm" data-row="<?=$index?>" aria-haspopup="dialog" aria-controls="studentDetails" aria-label="View details for <?=e($student['student_name'])?>, <?=e($student['reg_no'])?>">View</button></li>
         <?php endforeach; ?>
         </ul><div class="table-responsive student-directory-table"><table class="table"><thead><tr><th>Student ID</th><th>Student name</th><th>Register number</th><th>Year</th><th>Department</th><th>Bus</th><th>Drop point name</th><th>Bus status</th><th>Action</th></tr></thead><tbody><?php foreach($rows as $r):?><tr><td><?=e($r['student_id'])?></td><td><strong><?=e($r['student_name'])?></strong></td><td><?=e($r['reg_no'])?></td><td><?=e($r['year']??'Unassigned')?></td><td><?=e($r['dept']?:'Unassigned')?></td><td><?=e($r['bus_no']?:'Unassigned')?></td><td><?=e($r['drop_point']?:'Unassigned')?></td><td><?=badge(!empty($r['unavailable_reason']) || $r['bus_status']==='Not available'?'Not available':$r['bus_status'])?><?php if(!empty($r['unavailable_reason'])):?><small>Not available: <?=e($r['unavailable_reason']==='Others'?($r['unavailable_note']??'Others'):$r['unavailable_reason'])?></small><?php endif;?></td><td><button class="btn btn-outline-secondary btn-sm edit-student" data-student="<?=e(json_encode($r,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT))?>" data-bs-toggle="modal" data-bs-target="#studentModal">Edit</button></td></tr><?php endforeach;?></tbody></table></div><?php if(!$rows)echo '<div class="empty-state"><i class="bi bi-people"></i><h3 class="heading-6">'.($filtered?'No matching students':'Your directory starts here').'</h3><p>'.($filtered?'Try another search or reset the filters.':'Synchronize eligible students, then assign their buses and drop points.').'</p></div>';pager($total,$page,array_merge(['action'=>$card ? $origin : 'students','q'=>$search],$directoryContext,$filters));?><div class="report-bottom-actions"><button type="button" class="btn btn-primary" id="download-student-directory"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> Download PDF</button></div><p id="student-download-feedback" role="status" class="caption-2"></p><script type="application/json" id="student-download-data"><?=json_encode(['date'=>date('Y-m-d'),'kind'=>'students','rows'=>array_values($matching)],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_THROW_ON_ERROR)?></script></section>
+        <form id="student-auto-sync" method="post" action="admin.php?action=auto_sync" data-fingerprint="<?=e(student_directory_fingerprint($local))?>" hidden><?php csrf_field();?></form>
+        <p id="student-sync-feedback" role="status" class="caption-2"></p>
         <dialog id="studentDetails" aria-labelledby="student-details-title">
             <div class="modal-content">
                 <div class="modal-header"><h2 class="modal-title heading-5" id="student-details-title">Student details</h2>

@@ -439,3 +439,44 @@ function page_end(bool $reportDownloads=false, bool $loginWave=false): void { ec
     echo '<script src="'.e(asset_url('js/script.js')).'" defer></script></body></html>'; }
 function stats(array $items, array $mobileLinks=[], ?string $activeLabel=null): void { echo '<section class="stats'.(count($items)===3?' stats-three':'').'" aria-label="Summary">';foreach($items as $label=>$value){echo '<article class="stat"><span class="caption-2">'.e($label).'</span><strong class="heading-3">'.e($value).'</strong>';if(isset($mobileLinks[$label]))echo '<a class="stat-mobile-link" href="'.e($mobileLinks[$label]).'" aria-label="'.e('View '.$label.' students').'"'.($activeLabel===$label?' aria-current="true"':'').'></a>';echo '</article>';}echo '</section>'; }
 function pager(int $total,int $page,array $params): void { $pages=max(1,(int)ceil($total/25)); echo '<nav class="pagination-bar" aria-label="Pagination"><span class="caption-2">'.e($total).' records · Page '.$page.' of '.$pages.'</span><div>';foreach(['Previous'=>$page-1,'Next'=>$page+1] as $label=>$p) if($p>=1 && $p<=$pages) echo '<a class="btn btn-outline-secondary btn-sm" href="?'.e(http_build_query(array_merge($params,['page'=>$p]))).'">'.$label.'</a> ';echo '</div></nav>'; }
+
+function sync_erp_students(PDO $local): int {
+    $ERP=db(true);
+    require_columns($ERP,'erp_student',['stu_id','stu_regno','stu_fname','stu_lname','stu_dept','cls_id','stu_transport']);
+    $year='NULL';$join='';
+    if(CLASS_TABLE!=='' || CLASS_ID_COLUMN!=='' || CLASS_YEAR_COLUMN!=='') {
+        require_columns($ERP,CLASS_TABLE,[CLASS_ID_COLUMN,CLASS_YEAR_COLUMN]);
+        $ct=ident(CLASS_TABLE);$ci=ident(CLASS_ID_COLUMN);$cy=ident(CLASS_YEAR_COLUMN);
+        if($ERP->query("SELECT $ci FROM $ct GROUP BY $ci HAVING COUNT(*)>1 LIMIT 1")->fetch()) throw new RuntimeException('The configured class identifier is not unique. Check the class mapping.');
+        $year='c.'.$cy;$join=" LEFT JOIN $ct c ON c.$ci=s.cls_id";
+    }
+    $source=query($ERP,"SELECT s.stu_id,s.stu_regno,s.stu_fname,s.stu_lname,s.stu_dept,$year AS academic_year FROM erp_student s $join WHERE s.stu_transport=?",['yes']);
+    $batch=[];
+    while($s=$source->fetch()) {
+        if(trim((string)$s['stu_id'])==='') throw new RuntimeException('A ERP student has an empty ID. Synchronization was rolled back.');
+        $yr=academic_year($s['academic_year']);
+        $batch[]=['student_id'=>(string)$s['stu_id'],'reg_no'=>(string)$s['stu_regno'],'student_name'=>trim($s['stu_fname'].' '.$s['stu_lname']),'year'=>$yr,'dept'=>student_department((string)$s['stu_regno'],$yr),'bus_no'=>null,'drop_point'=>null,'drop_point_status'=>'Inactive','bus_status'=>'Inactive'];
+    }
+    $existing=[];
+    foreach(app_records($local,['students'])['students'] as $student)$existing[(string)$student['student_id']]=$student;
+    $fields=['reg_no','student_name','year','dept'];
+    $changed=array_values(array_filter($batch,function($student) use($existing,$fields){
+        $old=$existing[$student['student_id']]??null;
+        if(!$old)return true;
+        foreach($fields as $field)if(($old[$field]??null)!==$student[$field])return true;
+        return false;
+    }));
+    if(!$changed)return count($batch);
+    $local->beginTransaction();
+    try {
+        store_put_batch($local,'students',$changed,['reg_no','student_name','year','dept']);
+        $local->commit();
+    } catch(Throwable $ex) { $local->rollBack();throw $ex; }
+    return count($batch);
+
+}
+function student_directory_fingerprint(PDO $local): string {
+    $rows=app_records($local,['students'])['students'];
+    usort($rows,fn($a,$b)=>strcmp((string)$a['student_id'],(string)$b['student_id']));
+    return hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR));
+}
